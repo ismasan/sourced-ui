@@ -2014,7 +2014,6 @@ dl.prop-table {
 
 /* Topology: the reactors, and the messages crossing between them */
 .topology__lead { max-width: 60rem; margin: 0.5rem 0 0; font-size: 14px; line-height: 1.5; }
-.topology .chart-card__canvas { padding: 1rem; }
 .topology__table td:first-child, .topology__table td:nth-child(3) { white-space: nowrap; }
 .topology__table a { color: var(--teal-700); text-decoration: none; font-weight: 500; }
 .topology__table a:hover { text-decoration: underline; }
@@ -2106,20 +2105,18 @@ a.reactor-pill:hover { border-color: var(--teal-600); border-left-color: var(--t
 .boundary-map__node--namespace .boundary-map__box { stroke: var(--slate-400); stroke-width: 1.5; }
 .boundary-map__node--namespace .boundary-map__stripe { fill: var(--slate-700); }
 
-/* The boundaries map filling the window (/topology/map), to pan and zoom */
-.chart-card__expand {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--teal-700);
-  text-decoration: none;
-  white-space: nowrap;
+/* The boundaries map filling the page below the nav (/topology), to pan and zoom */
+/* The page is the nav and the map: the map takes what the nav leaves,
+   whatever the nav's height, and the page doesn't scroll. */
+body:has(> .topology-full) {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
 }
-.chart-card__expand:hover { text-decoration: underline; }
-
 .topology-full {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background-color: var(--slate-50);
@@ -2139,8 +2136,6 @@ a.reactor-pill:hover { border-color: var(--teal-600); border-left-color: var(--t
 
   strong { color: var(--slate-800); }
 }
-.topology-full__back { color: var(--teal-700); text-decoration: none; font-weight: 500; }
-.topology-full__back:hover { text-decoration: underline; }
 .topology-full__hint { font-size: 12px; }
 .topology-full__canvas {
   flex: 1;
@@ -2184,10 +2179,11 @@ a.reactor-pill:hover { border-color: var(--teal-600); border-left-color: var(--t
   button:hover { background: var(--slate-50); color: var(--teal-700); }
 }
 
-/* The full screen map's panel: a picked box's detail, beside the map */
+/* The topology map's panel: a picked box's detail, beside the map */
 .topology-full__body {
   flex: 1;
   min-height: 0;
+  overflow: hidden; /* the panel sliding in from past the right edge */
   display: flex;
 }
 .topology-full__maps {
@@ -2198,9 +2194,26 @@ a.reactor-pill:hover { border-color: var(--teal-600); border-left-color: var(--t
 }
 .boundary-map__node.is-selected .boundary-map__box { stroke: var(--teal-600); stroke-width: 2.5; }
 
+/* As wide as its diagram needs, between its usual width and most of the
+   window: everything else in it wraps to that width rather than widening it
+   (inline-size containment leaves it out of the panel's own width). A
+   diagram wider still is scaled down to fit, rather than scrolled.
+   It slides in from the right edge when a box is picked (.is-open), and back
+   out when closed: display is transitioned too, so it stays laid out until
+   it's out of sight, and @starting-style is where it slides in from. Its
+   width moves too, from one box's to the next's: boundary_map.js sets it
+   from the one to the other, as fit-content alone gives nothing to move. */
 .reactor-panel {
+  display: none;
+  transform: translateX(100%);
+  opacity: 0;
+  transition: transform 0.25s cubic-bezier(0.32, 0.72, 0, 1), width 0.25s cubic-bezier(0.32, 0.72, 0, 1),
+              opacity 0.2s ease, display 0.25s allow-discrete;
   flex: none;
-  width: min(560px, 45vw);
+  width: fit-content;
+  min-width: min(560px, 45vw);
+  max-width: 70vw;
+  box-sizing: border-box;
   overflow: auto;
   background: white;
   border-left: 1px solid var(--slate-200);
@@ -2208,6 +2221,36 @@ a.reactor-pill:hover { border-color: var(--teal-600); border-left-color: var(--t
   padding: 1rem 1.25rem 2rem;
   font-size: 13px;
 }
+.reactor-panel.is-open {
+  display: block;
+  transform: none;
+  opacity: 1;
+
+  @starting-style {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reactor-panel { transition: none; }
+}
+/* On a phone there's no room beside the map: the panel covers it, the
+   window's full width, until closed (its × or Escape) back to the map. */
+@media (max-width: 640px) {
+  .topology-full__body { position: relative; }
+  .reactor-panel {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    border-left: 0;
+    box-shadow: none;
+    padding: 0.75rem 1rem 2rem;
+  }
+}
+.reactor-panel > :not(.reactor-panel__chart) { contain: inline-size; }
 .reactor-panel__head {
   display: flex;
   flex-wrap: wrap;
@@ -2253,8 +2296,8 @@ a.reactor-pill:hover { border-color: var(--teal-600); border-left-color: var(--t
 }
 .reactor-panel__chart--plain { padding: 0; background: white; }
 /* Flows run down the column, as long as they are: the panel scrolls. */
-.reactor-panel__chart--flow { max-height: none; overflow-x: auto; overflow-y: visible; background: white; }
-.reactor-panel__chart--flow .flow-diagram { margin: 0 auto; }
+.reactor-panel__chart--flow { max-height: none; overflow: visible; background: white; }
+.reactor-panel__chart--flow .flow-diagram { margin: 0 auto; max-width: 100%; height: auto; }
 
 .reactor-panel__section {
   margin-top: 1rem;

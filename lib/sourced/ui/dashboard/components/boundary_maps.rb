@@ -8,32 +8,28 @@ module Sourced
   module UI
     module Dashboard
       module Components
-        # The boundaries map in a card with its switches: by reactor or by
-        # namespace, with reads or without. All four drawings are rendered and
-        # the switches show one, without a request.
-        #
-        # +full+ fills the window (TopologyMapPage): a toolbar instead of the
-        # card's bar, and the maps pan and zoom (boundary_map.js, beside this
-        # file, declared as an asset below). Otherwise it
-        # links to that page, as it's set.
+        # The boundaries map filling the page below the nav (TopologyPage),
+        # with a toolbar of its switches: by reactor or by namespace, with
+        # reads or without. All four drawings are rendered and the switches
+        # show one, without a request. The maps pan and zoom
+        # (boundary_map.js, beside this file, declared as an asset below), and
+        # a click on a box opens its detail beside them (ReactorPanel).
         class BoundaryMaps < Component
-          # Pans and zooms the full screen map. An app linking it installs the
-          # component (Dashboard::Service: +component BoundaryMaps+), and its
-          # layout links the script on every page: it acts only on +full+ maps.
+          # Pans and zooms the map. An app linking it installs the component
+          # (Dashboard::Service: +component BoundaryMaps+), and its layout
+          # links the script on every page: it acts only on [data-pan-zoom].
           javascript 'topology/boundary_map.js', path: 'boundary_map.js'
 
           # @param boundaries [Sourced::UI::Boundaries]
           # @param grouped [Boolean] start by namespace
           # @param projections [Boolean, nil] start with reads shown; nil to
           #   show them unless they outnumber the other links
-          # @param full [Boolean] fill the window, panning and zooming
-          def initialize(boundaries:, grouped: false, projections: nil, full: false)
+          def initialize(boundaries:, grouped: false, projections: nil)
             @boundaries = boundaries
             @grouped = boundaries.grouped
-            @full = full
-            # Full screen, a click on a box picks it (ReactorPanel), rather than
-            # following its link; the picked one is lit.
-            node_data = full ? method(:pick_data) : nil
+            # A click on a box picks it (ReactorPanel), rather than following
+            # its link; the picked one is lit.
+            node_data = method(:pick_data)
             map = ->(b, reads, title) { Sourced::UI::Components::BoundaryMap.new(b, href:, projections: reads, title:, node_data:) }
             @maps = {
               reactors: [map.(boundaries, true, 'Reactor boundaries'), map.(boundaries, false, 'Reactor boundaries, without reads')],
@@ -50,30 +46,12 @@ module Sourced
           end
 
           def view_template
-            if @full
-              signals = { projections: @shown, grouped: @start_grouped, selected: '' }.to_json
-              div(class: 'topology-full', data: { signals:, 'pan-zoom' => true }) do
-                render_toolbar
-                div(class: 'topology-full__body') do
-                  div(class: 'topology-full__maps') { render_canvases }
-                  render ReactorPanel.empty
-                end
-              end
-            else
-              signals = { projections: @shown, grouped: @start_grouped }.to_json
-              figure(class: 'chart-card', data: { signals: }) do
-                figcaption(class: 'chart-card__bar') do
-                  strong { 'Boundaries' }
-                  span(class: 'muted') { 'Arrows run the way messages go. Hover a box to pick out its own.' }
-                  div(class: 'chart-card__tools') do
-                    render_switches
-                    render_key
-                    # Kept as the switches are set by an effect, not data-attr:href,
-                    # which Phlex refuses: a nested name can't set a reference.
-                    a(class: 'chart-card__expand', href: map_url, data: { effect: "el.href = #{map_url_expression}" }) { 'Full screen' }
-                  end
-                end
-                render_canvases
+            signals = { projections: @shown, grouped: @start_grouped, selected: '' }.to_json
+            div(class: 'topology-full', data: { signals:, 'pan-zoom' => true }) do
+              render_toolbar
+              div(class: 'topology-full__body') do
+                div(class: 'topology-full__maps') { render_canvases }
+                render ReactorPanel.empty
               end
             end
           end
@@ -82,7 +60,6 @@ module Sourced
 
           def render_toolbar
             div(class: 'topology-full__bar') do
-              a(class: 'topology-full__back', href: helpers.url('/topology')) { '← Topology' }
               strong { 'Boundaries' }
               span(class: 'muted topology-full__hint') { 'Drag to pan, scroll to zoom, double-click to fit. Click a box for its detail.' }
               div(class: 'chart-card__tools') do
@@ -92,7 +69,6 @@ module Sourced
                   button(type: 'button', data: { zoom: 'out' }, title: 'Zoom out (-)', aria: { label: 'Zoom out' }) { '−' }
                   button(type: 'button', data: { zoom: 'fit' }, title: 'Fit (0)') { 'Fit' }
                   button(type: 'button', data: { zoom: 'in' }, title: 'Zoom in (+)', aria: { label: 'Zoom in' }) { '+' }
-                  button(type: 'button', data: { fullscreen: true }, title: 'Full screen (f)') { 'Full screen' }
                 end
               end
             end
@@ -140,14 +116,8 @@ module Sourced
           end
 
           def map_canvas(show, visible, &)
-            classes = @full ? 'topology-full__canvas' : 'chart-card__canvas'
-            div(class: classes, style: ('display: none' unless visible), data: { show: }, &)
+            div(class: 'topology-full__canvas', style: ('display: none' unless visible), data: { show: }, &)
           end
-
-          # The full screen map, as the switches are now.
-          def map_url = helpers.url("/topology/map?grouped=#{@start_grouped}&reads=#{@shown}")
-
-          def map_url_expression = "'#{helpers.url('/topology/map')}?grouped=' + $grouped + '&reads=' + $projections"
 
           # A box's click picks it, opening its panel, and its class lights it
           # while it's picked.

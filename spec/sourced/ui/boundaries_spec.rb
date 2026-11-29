@@ -120,7 +120,7 @@ end
 
 require 'sourced/ui/dashboard'
 
-RSpec.describe Sourced::UI::Dashboard::Components::TopologyPage do
+RSpec.describe Sourced::UI::Dashboard::Components::TopologyCrossings do
   def render(reactors)
     context = Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology', '/topology'))
     described_class.new(boundaries: Sourced::UI::Boundaries.build(Sourced::Topology.build(reactors), reactors)).call(context:)
@@ -214,18 +214,18 @@ RSpec.describe Sourced::UI::Boundaries::Grouped do
   end
 end
 
-RSpec.describe Sourced::UI::Dashboard::Components::TopologyMapPage do
+RSpec.describe Sourced::UI::Dashboard::Components::TopologyPage do
   let(:boundaries) { Sourced::UI::Boundaries.build(Sourced::Topology.build(SpecShop::REACTORS), SpecShop::REACTORS) }
 
   def render(**options)
-    context = Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology/map', '/topology/map'))
+    context = Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology', '/topology'))
     described_class.new(boundaries:, **options).call(context:)
   end
 
-  it 'fills the window with the map, to pan and zoom, and its controls' do
+  it 'fills the page below the nav with the map, to pan and zoom, and its controls' do
     html = render
-    expect(html).to include('class="topology-full"', 'data-pan-zoom',
-                            'data-zoom="fit"', 'data-fullscreen', 'href="/topology"')
+    expect(html).to include('class="nav"', 'class="topology-full"', 'data-pan-zoom', 'data-zoom="fit"', 'id="reactor-panel"')
+    expect(html).not_to include('data-fullscreen', 'Crossings', '/topology/map')
     # Reactors with reads and without; by namespace, all inside one.
     expect(html.scan('class="topology-full__canvas"').size).to eq(3)
   end
@@ -236,6 +236,12 @@ RSpec.describe Sourced::UI::Dashboard::Components::TopologyMapPage do
     # The namespace view shows; the reactor maps start hidden.
     expect(html).to match(/topology-full__canvas" style="display: none" data-show="!\$grouped && \$projections"/)
   end
+
+  it 'says so when nothing crosses' do
+    html = described_class.new(boundaries: Sourced::UI::Boundaries.build(Sourced::Topology.build([SpecLight]), [SpecLight]))
+                          .call(context: Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology', '/topology')))
+    expect(html).to include('No messages cross between the registered reactors')
+  end
 end
 
 RSpec.describe Sourced::UI::Dashboard::Components::BoundaryMaps do
@@ -245,20 +251,19 @@ RSpec.describe Sourced::UI::Dashboard::Components::BoundaryMaps do
     expect(File).to exist(script.path)
   end
 
-  it 'links the card to the full screen map, as its switches are set' do
+  it 'has a click on a box open its panel, rather than its page, and light it' do
     boundaries = Sourced::UI::Boundaries.build(Sourced::Topology.build(SpecShop::REACTORS), SpecShop::REACTORS)
     context = Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology', '/topology'))
     html = described_class.new(boundaries:).call(context:)
-    expect(html).to include('href="/topology/map?grouped=false&reads=true"',
-                            %(data-effect="el.href = '/topology/map?grouped=' + $grouped + '&reads=' + $projections"))
-    expect(html).not_to include('data-attr:href')
+    expect(html).to include('data-on:click__prevent="$selected = &quot;spec_shop.checkout&quot;; @get(&quot;/topology/panel?id=spec_shop.checkout&quot;)',
+                            %(data-class:is-selected="$selected == &quot;spec_shop.checkout&quot;"), 'id="reactor-panel"')
   end
 end
 
 RSpec.describe Sourced::UI::Dashboard::Components::ReactorPanel do
   let(:topology) { Sourced::Topology.build(SpecShop::REACTORS) }
   let(:boundaries) { Sourced::UI::Boundaries.build(topology, SpecShop::REACTORS) }
-  let(:context) { Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology/map', '/topology/map')) }
+  let(:context) { Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology', '/topology')) }
 
   def render(group_id) = described_class.new(boundaries:, group_id:, topology:, reactors: SpecShop::REACTORS).call(context:)
 
@@ -269,7 +274,7 @@ RSpec.describe Sourced::UI::Dashboard::Components::ReactorPanel do
                             'Dispatches, by state (1 state)', '<code class="reactor-panel__group-name">shipping</code>',
                             '<dt>on AddParcel</dt>', 'starts SpecShop::Parcel',
                             'Its events are taken by 1 reactor', 'SpecShop::Parcel</span><span class="muted"> started, 1 event')
-    expect(html).not_to include('display: none')
+    expect(html).to include('class="reactor-panel is-open"')
   end
 
   it "groups a machine's entry, timer and exit dispatches under each state" do
@@ -295,29 +300,13 @@ RSpec.describe Sourced::UI::Dashboard::Components::ReactorPanel do
   it "lists a namespace's reactors, each opening its own panel" do
     html = render('spec_shop.*')
     expect(html).to include('kind-badge--namespace', '6 reactors',
-                            %(data-on:click="$selected = &quot;spec_shop.orders&quot;; @get(&quot;/topology/map/panel?id=spec_shop.orders&quot;)"))
+                            %(data-on:click="$selected = &quot;spec_shop.orders&quot;; @get(&quot;/topology/panel?id=spec_shop.orders&quot;)"))
   end
 
   it 'starts empty and hidden' do
     html = described_class.empty.call(context:)
-    expect(html).to include('id="reactor-panel"', 'display: none', %(data-show="$selected != ''"))
+    expect(html).to include('id="reactor-panel"', 'class="reactor-panel"', %(data-class:is-open="$selected != ''"))
     expect(html).not_to include('<h2>')
-  end
-end
-
-RSpec.describe Sourced::UI::Dashboard::Components::BoundaryMaps, 'full screen' do
-  let(:boundaries) { Sourced::UI::Boundaries.build(Sourced::Topology.build(SpecShop::REACTORS), SpecShop::REACTORS) }
-  let(:context) { Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology/map', '/topology/map')) }
-
-  it 'has a click on a box open its panel, rather than its page, and light it' do
-    html = described_class.new(boundaries:, full: true).call(context:)
-    expect(html).to include('data-on:click__prevent="$selected = &quot;spec_shop.checkout&quot;; @get(',
-                            %(data-class:is-selected="$selected == &quot;spec_shop.checkout&quot;"), 'id="reactor-panel"')
-  end
-
-  it 'leaves the Topology card following links' do
-    html = described_class.new(boundaries:).call(context:)
-    expect(html).not_to include('click__prevent', 'reactor-panel')
   end
 end
 

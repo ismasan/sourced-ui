@@ -7,7 +7,7 @@ module Sourced
   module UI
     module Dashboard
       module Components
-        # The column beside the full screen map (TopologyMapPage) that a click
+        # The column beside the topology map (TopologyPage) that a click
         # on a box fills: for a reactor, its own diagram (its statechart, if
         # it's a machine, else its event model) and what it handles, takes and
         # sends; for a namespace, its reactors, each opening its own.
@@ -32,8 +32,10 @@ module Sourced
           end
 
           def view_template
-            aside(id: ID, class: 'reactor-panel', style: ('display: none' unless @entry),
-                  data: { show: "$selected != ''" }, aria: { label: 'Selected reactor' }) do
+            # Open while a box is picked: the class, not data-show, so that the
+            # stylesheet slides it in and out.
+            aside(id: ID, class: ['reactor-panel', ('is-open' if @entry)],
+                  data: { 'class:is-open' => "$selected != ''" }, aria: { label: 'Selected reactor' }) do
               next unless @entry
 
               Boundaries::Group === @entry ? render_namespace : render_reactor
@@ -313,7 +315,7 @@ module Sourced
 
           # The Datastar expression that picks +group_id+: the panel's request.
           def self.pick(helpers, group_id)
-            "$selected = #{group_id.to_json}; @get(#{helpers.url("/topology/map/panel?id=#{Rack::Utils.escape(group_id)}").to_json})"
+            "$selected = #{group_id.to_json}; @get(#{helpers.url("/topology/panel?id=#{Rack::Utils.escape(group_id)}").to_json})"
           end
 
           # ---- Helpers ----

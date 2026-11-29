@@ -11,7 +11,7 @@ require 'sourced/ui/dashboard/components/system_page'
 require 'sourced/ui/dashboard/components/message_page'
 require 'sourced/ui/dashboard/components/events_tree'
 require 'sourced/ui/dashboard/components/topology_page'
-require 'sourced/ui/dashboard/components/topology_map_page'
+require 'sourced/ui/dashboard/components/topology_crossings'
 require 'sourced/ui/dashboard/components/boundary_maps'
 require 'sourced/ui/dashboard/components/message_name'
 require 'sourced/ui/dashboard/components/offsets_page'
@@ -35,7 +35,7 @@ module Sourced
       class Service < Sidereal::App
         session secret: ENV.fetch('SOURCED_DASHBOARD_SESSION_SECRET') { 'x' * 64 }
 
-        # Their scripts, which the layout links: the full screen map's pan
+        # Their scripts, which the layout links: the topology map's pan
         # and zoom, and placing the message schema dialog.
         component Components::BoundaryMaps
         component Components::MessageName
@@ -164,21 +164,9 @@ module Sourced
           component(Components::OffsetsPage.new(result:, groups:, selected_group: group_id))
         end
 
-        # The boundaries map filling the window. ?grouped=true starts by
-        # namespace; ?reads=true or false starts with reads shown or not.
-        get '/topology/map' do
-          reactors = Sourced.router.reactors
-          flag = ->(name) { { 'true' => true, 'false' => false }[request.params[name]] }
-          component(Components::TopologyMapPage.new(
-            boundaries: Sourced::UI::Boundaries.build(Sourced.topology, reactors),
-            grouped: flag.('grouped') || false,
-            projections: flag.('reads')
-          ))
-        end
-
-        # The full screen map's panel for a box clicked: a reactor's, or a
+        # The topology map's panel for a box clicked: a reactor's, or a
         # namespace's (?id=expenses.*).
-        get '/topology/map/panel' do
+        get '/topology/panel' do
           reactors = Sourced.router.reactors
           boundaries = Sourced::UI::Boundaries.build(Sourced.topology, reactors)
           panel = Components::ReactorPanel.new(boundaries:, group_id: request.params['id'].to_s,
@@ -197,9 +185,16 @@ module Sourced
           datastar.stream { |sse| sse.patch_elements schema }
         end
 
+        # The boundaries map at full width. ?grouped=true starts by
+        # namespace; ?reads=true or false starts with reads shown or not.
         get '/topology' do
           reactors = Sourced.router.reactors
-          component(Components::TopologyPage.new(boundaries: Sourced::UI::Boundaries.build(Sourced.topology, reactors)))
+          flag = ->(name) { { 'true' => true, 'false' => false }[request.params[name]] }
+          component(Components::TopologyPage.new(
+            boundaries: Sourced::UI::Boundaries.build(Sourced.topology, reactors),
+            grouped: flag.('grouped') || false,
+            projections: flag.('reads')
+          ))
         end
 
         get '/reactors/:group_id' do |group_id:|

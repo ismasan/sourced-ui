@@ -152,18 +152,18 @@ RSpec.describe Sourced::UI::Dashboard::App do
     end
   end
 
-  describe 'GET /topology/map' do
+  describe 'GET /topology' do
     # These reactors keep to their own: the page says so. (The map itself:
     # boundaries_spec.)
     it 'returns 200 with text/html' do
-      get '/topology/map', grouped: 'true', reads: 'false'
+      get '/topology', grouped: 'true', reads: 'false'
       expect(last_response.status).to eq(200)
       expect(last_response.content_type).to include('text/html')
       expect(last_response.body).to include('No messages cross between the registered reactors')
     end
 
     it 'links its pan and zoom script, which BoundaryMaps declares, and serves it' do
-      get '/topology/map'
+      get '/topology'
       src = last_response.body[%r{<script type="module" src="([^"]*/_assets/topology/boundary_map-\h+\.js)"}, 1]
       expect(src).not_to be_nil
 
@@ -173,9 +173,9 @@ RSpec.describe Sourced::UI::Dashboard::App do
     end
   end
 
-  describe 'GET /topology/map/panel' do
+  describe 'GET /topology/panel' do
     it "streams a reactor's panel in" do
-      get '/topology/map/panel', id: SpecLight.group_id
+      get '/topology/panel', id: SpecLight.group_id
       expect(last_response.status).to eq(200)
       expect(last_response.body).to include('datastar-patch-elements', 'id="reactor-panel"', 'class="statechart"')
     end
@@ -236,11 +236,6 @@ RSpec.describe Sourced::UI::Dashboard::App do
       get '/log/1/'
       expect(last_response.status).to eq(200)
       expect(last_response.content_type).to include('text/html')
-    end
-
-    it 'matches /topology/map/ the same as /topology/map' do
-      get '/topology/map/'
-      expect(last_response.status).to eq(200)
     end
 
     it 'matches /topology/ the same as /topology' do
@@ -577,7 +572,6 @@ RSpec.describe Sourced::UI::Dashboard::App do
       '/reactors/test_projector' => 'System',
       '/log' => 'Log',
       '/topology' => 'Topology',
-      '/topology/map' => 'Topology',
       '/offsets' => 'Offsets'
     }.each do |path, section|
       it "marks #{section} as the current page at #{path}" do
