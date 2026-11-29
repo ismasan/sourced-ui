@@ -10,7 +10,8 @@ module Sourced
         # The column beside the topology map (TopologyPage) that a click
         # on a box fills: for a reactor, its own diagram (its statechart, if
         # it's a machine, else its event model) and what it handles, takes and
-        # sends; for a namespace, its reactors, each opening its own.
+        # sends. (A namespace's box expands it, rather than picking it:
+        # BoundaryMaps.)
         #
         # Patched in by id, over the empty one the page starts with.
         class ReactorPanel < Component
@@ -19,7 +20,7 @@ module Sourced
           # The empty panel, hidden until a box is picked.
           def self.empty = new(boundaries: nil, group_id: nil)
 
-          # What's in it: a Boundaries::Reactor or Boundaries::Group, or nil.
+          # What's in it: a Boundaries::Reactor, or nil.
           attr_reader :entry
 
           # @return [String, nil] the box it's for, when there is one
@@ -37,7 +38,7 @@ module Sourced
             @group_id = group_id
             @topology = topology.map(&:to_h)
             @reactors = reactors
-            @entry = boundaries && (boundaries.reactor(group_id) || boundaries.grouped.reactor(group_id))
+            @entry = boundaries&.reactor(group_id)
           end
 
           def view_template
@@ -47,7 +48,7 @@ module Sourced
                   data: { 'class:is-open' => "$selected != ''" }, aria: { label: 'Selected reactor' }) do
               next unless @entry
 
-              Boundaries::Group === @entry ? render_namespace : render_reactor
+              render_reactor
             end
           end
 
@@ -300,28 +301,6 @@ module Sourced
             end
           end
 
-          # ---- A namespace ----
-
-          def render_namespace
-            render_head(@entry.label, 'namespace', nil)
-            p(class: 'reactor-panel__id') { code { @entry.group_id } }
-            p(class: 'muted') do
-              plain "#{@entry.members.size} reactors, with #{@entry.inside} crossings between them. Pick one to see it."
-            end
-            ul(class: 'topology__isolated reactor-panel__members') do
-              @entry.members.each do |member|
-                kind = kind_of(member.reactor)
-                li do
-                  button(type: 'button', class: "reactor-pill reactor-pill--#{kind}", title: member.group_id,
-                         data: { 'on:click' => self.class.pick(helpers, member.group_id) }) do
-                    span(class: 'reactor-pill__name') { member.label }
-                    span(class: 'reactor-pill__kind') { kind }
-                  end
-                end
-              end
-            end
-          end
-
           # The Datastar expression that picks +group_id+: its URL's request,
           # which patches the panel in and pushes the URL (Service's
           # GET /topology/:group_id).
@@ -333,11 +312,12 @@ module Sourced
           def self.url(helpers, group_id) = helpers.url("/topology/#{Rack::Utils.escape_path(group_id)}")
 
           # JavaScript pushing +url+ onto the browser's history, unless it's
-          # where it is already (by path: +url+ may be absolute). An
+          # where it is already (by path: +url+ may be absolute), with the
+          # query the map's state is kept in (?collapsed, ?reads). An
           # expression, not an if statement, as it's in Datastar expressions
           # too (the close button's).
           def self.push_history(url)
-            "location.pathname !== new URL(#{url.to_json}, location).pathname && history.pushState(null, '', #{url.to_json})"
+            "location.pathname !== new URL(#{url.to_json}, location).pathname && history.pushState(null, '', #{url.to_json} + location.search)"
           end
 
           # ---- Helpers ----

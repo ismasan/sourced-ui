@@ -14,12 +14,12 @@ module Sourced
         # (The crossings once listed below the map: TopologyCrossings.)
         class TopologyPage < Component
           # @param boundaries [Sourced::UI::Boundaries]
-          # @param grouped [Boolean] start by namespace
+          # @param collapsed [Array<String>] the namespaces to start collapsed (+expenses.*+)
           # @param projections [Boolean, nil] start with reads shown, or nil for the default
           # @param panel [ReactorPanel, nil] a box's, open, its box picked (/topology/:group_id)
-          def initialize(boundaries:, grouped: false, projections: nil, panel: nil)
+          def initialize(boundaries:, collapsed: [], projections: nil, panel: nil)
             @boundaries = boundaries
-            @grouped = grouped
+            @collapsed = collapsed
             @projections = projections
             @panel = panel
           end
@@ -35,7 +35,7 @@ module Sourced
                   end
                 end
               else
-                BoundaryMaps(boundaries: @boundaries, grouped: @grouped, projections: @projections, panel: @panel)
+                BoundaryMaps(boundaries: @boundaries, collapsed: @collapsed, projections: @projections, panel: @panel)
               end
             end
           end

@@ -9,56 +9,152 @@ module Sourced
     module Dashboard
       module Components
         # The boundaries map filling the page below the nav (TopologyPage),
-        # with a toolbar of its switches: by reactor or by namespace, with
-        # reads or without. All four drawings are rendered and the switches
-        # show one, without a request. The maps pan and zoom
-        # (boundary_map.js, beside this file, declared as an asset below), and
-        # a click on a box opens its detail beside them (ReactorPanel).
+        # with a toolbar: reads shown or not, and every namespace expanded or
+        # collapsed at once. The maps pan and zoom (boundary_map.js, beside
+        # this file, declared as an asset below), and a click on a reactor's
+        # box opens its detail beside them (ReactorPanel).
+        #
+        # Each namespace of two or more reactors (Boundaries#namespaces) is
+        # drawn either collapsed, one box, or expanded, its reactors framed
+        # together. A click on a collapsed one expands it; its frame's button
+        # collapses it again. Each change, as the Reads switch's, asks the
+        # server for the map as it now is (Diagram, from GET /topology), with
+        # the signals: +collapsed+, the namespaces collapsed, and +projections+.
+        # The map comes into a hidden element (Diagram::NEXT_ID), and the
+        # script moves it in, its boxes gliding from where they were.
         class BoundaryMaps < Component
-          # Pans and zooms the map. An app linking it installs the component
-          # (Dashboard::Service: +component BoundaryMaps+), and its layout
-          # links the script on every page: it acts only on [data-pan-zoom].
+          # Pans and zooms the map, and moves a new one in. An app linking it
+          # installs the component (Dashboard::Service: +component
+          # BoundaryMaps+), and its layout links the script on every page: it
+          # acts only on [data-pan-zoom].
           javascript 'topology/boundary_map.js', path: 'boundary_map.js'
 
+          # The map, as the state given: in the page (in the canvas), or into
+          # the hidden element the script moves it in from (+staged+).
+          class Diagram < Component
+            ID = 'topology-map'
+            NEXT_ID = 'topology-map-next'
+
+            # @param boundaries [Sourced::UI::Boundaries]
+            # @param collapsed [Array<String>] namespace keys (+expenses.*+)
+            # @param projections [Boolean] reads shown
+            # @param staged [Boolean] into the hidden element, to be moved in
+            # @param anchor [String, nil] the box or frame the change was made
+            #   at, which the script keeps where it was on the screen
+            # @param seed [Hash{String => Array}] where each box's middle is
+            #   drawn now (the script's topologyPositions), to start from
+            def initialize(boundaries:, collapsed:, projections:, staged: false, anchor: nil, seed: {})
+              @boundaries = boundaries
+              @seed = seed
+              # Only a namespace that would be framed, expanded, is drawn
+              # collapsed: one with a reactor on the map (with reads or
+              # without), else a click on its box would leave nothing.
+              shown = Sourced::UI::Components::BoundaryMap.shown(boundaries, projections)
+              @collapsed = (collapsed & boundaries.namespaces.keys).select do |key|
+                boundaries.namespaces.fetch(key).any? { shown.include?(it.group_id) }
+              end
+              @projections = projections
+              @staged = staged
+              @anchor = anchor
+            end
+
+            def view_template
+              attrs = @staged ? { id: NEXT_ID, hidden: true, data: { anchor: @anchor.to_s } } : { id: ID, class: 'topology-full__canvas' }
+              div(**attrs) do
+                map = Sourced::UI::Components::BoundaryMap.new(
+                  @boundaries.view(collapsed: @collapsed), href:, projections: @projections, title: 'Reactor boundaries',
+                  node_data: method(:node_data), frames:, frame_data: method(:collapse_data), seed: @seed
+                )
+                if map.empty?
+                  p(class: 'muted topology__none') { 'Every reactor here is a read model: switch reads on to see them.' }
+                else
+                  render map
+                end
+              end
+            end
+
+            # The Datastar expression asking for the map as the signals now
+            # are, the change made at +anchor+, with where the boxes are now
+            # (a string: a signal's keys with dots in them would nest).
+            def self.refresh(helpers, anchor = nil)
+              "$positions = JSON.stringify(window.topologyPositions?.() ?? {}); " \
+                "$anchor = #{anchor.to_s.to_json}; @get(#{helpers.url('/topology').to_json})"
+            end
+
+            private
+
+            def frames
+              (@boundaries.namespaces.keys - @collapsed).to_h do |key|
+                members = @boundaries.namespaces.fetch(key)
+                [key, { label: Sourced::UI::Boundaries::Grouped.label(key, members), members: members.map(&:group_id) }]
+              end
+            end
+
+            # A reactor's box picks it, opening its panel, its class lighting
+            # it while it's picked. A collapsed namespace's expands it, and is
+            # lit while one of its reactors is picked.
+            def node_data(reactor)
+              id = reactor.group_id
+              if Sourced::UI::Boundaries::Group === reactor
+                rest = "$collapsed.filter(key => key !== #{id.to_json})"
+                return {
+                  'on:click__prevent' => "$collapsed = #{rest}; #{self.class.refresh(helpers, id)}",
+                  'class:is-selected' => "#{reactor.members.map(&:group_id).to_json}.includes($selected)",
+                  'on:keydown' => PRESS
+                }
+              end
+
+              {
+                'on:click__prevent' => ReactorPanel.pick(helpers, id),
+                'class:is-selected' => "$selected == #{id.to_json}"
+              }
+            end
+
+            def collapse_data(key)
+              { 'on:click' => "$collapsed = [...$collapsed, #{key.to_json}]; #{self.class.refresh(helpers, key)}",
+                'on:keydown' => PRESS }
+            end
+
+            # Enter or Space on a box or button drawn in the map clicks it.
+            PRESS = "(evt.key === 'Enter' || evt.key === ' ') && (evt.preventDefault(), el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })))"
+
+            def href = ->(group_id) { helpers.url("/reactors/#{group_id}") if @boundaries.reactor(group_id)&.reactor }
+          end
+
           # @param boundaries [Sourced::UI::Boundaries]
-          # @param grouped [Boolean] start by namespace
-          # @param projections [Boolean, nil] start with reads shown; nil to
-          #   show them unless they outnumber the other links
+          # @param collapsed [Array<String>] the namespaces to start collapsed
+          # @param projections [Boolean, nil] start with reads shown; nil for
+          #   the default, shown
           # @param panel [ReactorPanel, nil] open, its box picked; else the empty one
-          def initialize(boundaries:, grouped: false, projections: nil, panel: nil)
+          def initialize(boundaries:, collapsed: [], projections: nil, panel: nil)
             @boundaries = boundaries
             @panel = panel || ReactorPanel.empty
-            @grouped = boundaries.grouped
-            # A click on a box picks it (ReactorPanel), rather than following
-            # its link; the picked one is lit.
-            node_data = method(:pick_data)
-            map = ->(b, reads, title) { Sourced::UI::Components::BoundaryMap.new(b, href:, projections: reads, title:, node_data:) }
-            @maps = {
-              reactors: [map.(boundaries, true, 'Reactor boundaries'), map.(boundaries, false, 'Reactor boundaries, without reads')],
-              namespaces: [map.(@grouped, true, 'Namespace boundaries'), map.(@grouped, false, 'Namespace boundaries, without reads')]
-            }
+            @collapsed = collapsed & boundaries.namespaces.keys
+            @toggle = self.class.reads_switch?(boundaries)
+            @shown = !@toggle || projections != false
+          end
+
+          # Whether there are reads to switch off, and something left then.
+          def self.reads_switch?(boundaries)
             reads, rest = boundaries.links.partition { it.kind == :projection }
-            @toggle = !@maps[:reactors].last.empty? && reads.any?
-            # Reads shown unless they outnumber the rest, as they do once a
-            # system has a read model or two per decider: they'd hide it.
-            @shown = !@toggle || (projections.nil? ? reads.size <= rest.size : projections)
-            # Only when grouping puts reactors together.
-            @by_namespace = @grouped.reactors.size < boundaries.reactors.size
-            @start_grouped = @by_namespace && grouped
+            rest.any? && reads.any?
           end
 
           def view_template
-            signals = { projections: @shown, grouped: @start_grouped, selected: @panel.group_id.to_s }.to_json
+            signals = { projections: @shown, collapsed: @collapsed, selected: @panel.group_id.to_s, anchor: '', positions: '' }.to_json
             # The back and forward buttons pick the box their URL is for, or
             # none (boundary_map.js, on popstate): +url+ is its panel's, or
             # nil for the map alone.
             navigate = "$selected = evt.detail.id; evt.detail.url && @get(evt.detail.url)"
             div(class: 'topology-full',
-                data: { signals:, 'pan-zoom' => true, picked: @panel.group_id, 'topology-url' => helpers.url('/topology'),
+                data: { signals:, 'pan-zoom' => true, picked: picked, 'topology-url' => helpers.url('/topology'),
                         'on:topology-navigate__window' => navigate }) do
               render_toolbar
               div(class: 'topology-full__body') do
-                div(class: 'topology-full__maps') { render_canvases }
+                div(class: 'topology-full__maps') do
+                  render Diagram.new(boundaries: @boundaries, collapsed: @collapsed, projections: @shown)
+                  div(id: Diagram::NEXT_ID, hidden: true)
+                end
                 render @panel
               end
             end
@@ -66,12 +162,21 @@ module Sourced
 
           private
 
+          # The box to start the map around: the one picked, or the collapsed
+          # namespace it's in.
+          def picked
+            id = @panel.group_id or return
+            key = Sourced::UI::Boundaries::Grouped.key(id)
+            @collapsed.include?(key) ? key : id
+          end
+
           def render_toolbar
             div(class: 'topology-full__bar') do
               strong { 'Boundaries' }
               span(class: 'muted topology-full__hint') { 'Drag to pan, scroll to zoom, double-click to fit. Click a box for its detail.' }
               div(class: 'chart-card__tools') do
-                render_switches
+                render_namespaces
+                render_reads
                 render_key
                 div(class: 'zoom-controls', role: 'group', aria: { label: 'Zoom' }) do
                   button(type: 'button', data: { zoom: 'out' }, title: 'Zoom out (-)', aria: { label: 'Zoom out' }) { '−' }
@@ -82,9 +187,29 @@ module Sourced
             end
           end
 
-          def render_switches
-            switch('By namespace', 'grouped', @start_grouped) if @by_namespace
-            switch('Reads', 'projections', @shown) if @toggle
+          # Every namespace expanded, or collapsed, at once.
+          def render_namespaces
+            keys = @boundaries.namespaces.keys
+            return if keys.empty?
+
+            div(class: 'zoom-controls', role: 'group', aria: { label: 'Namespaces' }) do
+              button(type: 'button', title: 'Show every reactor',
+                     data: { 'on:click' => "$collapsed = []; #{Diagram.refresh(helpers)}", 'attr:disabled' => '$collapsed.length == 0' }) { 'Expand all' }
+              button(type: 'button', title: 'One box per namespace',
+                     data: { 'on:click' => "$collapsed = #{keys.to_json}; #{Diagram.refresh(helpers)}",
+                             'attr:disabled' => "$collapsed.length == #{keys.size}" }) { 'Collapse all' }
+            end
+          end
+
+          def render_reads
+            return unless @toggle
+
+            label(class: 'switch') do
+              input(type: 'checkbox', role: 'switch', checked: @shown,
+                    data: { 'bind:projections' => true, 'on:change' => Diagram.refresh(helpers) })
+              span(class: 'switch__track', aria: { hidden: 'true' })
+              plain 'Reads'
+            end
           end
 
           def render_key
@@ -94,50 +219,6 @@ module Sourced
               li(class: 'em-key__item bm-key--projection') { 'Reads' }
             end
           end
-
-          def render_canvases
-            @maps.each do |level, (full, driving)|
-              next if level == :namespaces && !@by_namespace
-
-              at = level == :namespaces ? '$grouped' : '!$grouped'
-              visible = (level == :namespaces) == @start_grouped # what the signals start at
-              if full.empty?
-                map_canvas(at, visible) { p(class: 'muted topology__none') { 'Every crossing is between reactors in the same namespace.' } }
-                next
-              end
-              # Without reads there may be nothing left: the full map stays.
-              if driving.empty?
-                map_canvas(at, visible) { render full }
-              else
-                map_canvas("#{at} && $projections", visible && @shown) { render full }
-                map_canvas("#{at} && !$projections", visible && !@shown) { render driving }
-              end
-            end
-          end
-
-          def switch(text, signal, checked)
-            label(class: 'switch') do
-              input(type: 'checkbox', role: 'switch', checked:, data: { "bind:#{signal}" => true })
-              span(class: 'switch__track', aria: { hidden: 'true' })
-              plain text
-            end
-          end
-
-          def map_canvas(show, visible, &)
-            div(class: 'topology-full__canvas', style: ('display: none' unless visible), data: { show: }, &)
-          end
-
-          # A box's click picks it, opening its panel, and its class lights it
-          # while it's picked.
-          def pick_data(reactor)
-            id = reactor.group_id
-            {
-              'on:click__prevent' => ReactorPanel.pick(helpers, id),
-              'class:is-selected' => "$selected == #{id.to_json}"
-            }
-          end
-
-          def href = ->(group_id) { helpers.url("/reactors/#{group_id}") if @boundaries.reactor(group_id)&.reactor }
         end
       end
     end

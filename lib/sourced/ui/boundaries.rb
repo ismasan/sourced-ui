@@ -98,6 +98,22 @@ module Sourced
       # groups them. See Grouped.
       def grouped = @grouped ||= Grouped.new(self)
 
+      # The namespaces that can be collapsed into one box: those of two or
+      # more reactors, by the key Grouped gives them (+expenses.*+).
+      #
+      # @return [Hash{String => Array<Reactor>}]
+      def namespaces
+        @namespaces ||= @reactors.group_by { Grouped.key(it.group_id) }
+                                 .select { |key, members| key.end_with?('.*') && members.size > 1 }
+      end
+
+      # These boundaries with only the +collapsed+ namespaces (keys, as
+      # #namespaces has them) each one Group; the rest stay reactors.
+      #
+      # @param collapsed [Array<String>]
+      # @return [Grouped]
+      def view(collapsed: []) = Grouped.new(self, collapsed: collapsed & namespaces.keys)
+
       # The reactors no message crosses into or out of.
       def isolated
         linked = @crossings.flat_map { [it.from, it.to] }.compact.to_set
@@ -213,12 +229,31 @@ module Sourced
       # crossing from one namespace to another cross a boundary, and are
       # linked. A reactor whose group_id has one segment stands alone, as on
       # the consumer group list. Answers what BoundaryMap draws.
+      #
+      # With +collapsed+, only those namespaces are grouped: the other
+      # reactors stay as they are, linked as they are (Boundaries#view).
       class Grouped
         attr_reader :reactors, :crossings, :links
 
+        # The namespace a group_id is in (+expenses.*+), or the group_id
+        # itself, for one of a single segment.
+        def self.key(group_id)
+          head, rest = group_id.split('.', 2)
+          rest ? "#{head}.*" : group_id
+        end
+
+        # The module its members' classes share (+Expenses+), as the consumer
+        # group list titles a namespace; else the segment.
+        def self.label(key, members)
+          heads = members.map { (it.reactor&.name || it.label).to_s.split('::').first }.uniq
+          heads.size == 1 && !heads.first.to_s.empty? ? heads.first : key.delete_suffix('.*')
+        end
+
         # @param boundaries [Boundaries]
-        def initialize(boundaries)
+        # @param collapsed [Array<String>, nil] the namespaces to group; nil for all
+        def initialize(boundaries, collapsed: nil)
           @boundaries = boundaries
+          @collapsed = collapsed&.to_set
           crossings = boundaries.crossings.map { it.with(from: key(it.from), to: it.to && key(it.to)) }
           inner, @crossings = crossings.partition { it.from == it.to }
           @crossings = @crossings.group_by { [it.from, it.to, it.message, it.relation] }.map do |_, list|
@@ -228,7 +263,7 @@ module Sourced
           @reactors = boundaries.reactors.group_by { key(it.group_id) }.map do |key, members|
             next members.first if key == members.first.group_id
 
-            Group.new(group_id: key, label: label(key, members), members:, entries: members.flat_map(&:entries),
+            Group.new(group_id: key, label: self.class.label(key, members), members:, entries: members.flat_map(&:entries),
                       inside: inside.fetch(key, 0))
           end
           index = 0
@@ -243,16 +278,10 @@ module Sourced
 
         private
 
+        # A group_id's box: its namespace's, if that's grouped, else its own.
         def key(group_id)
-          head, rest = group_id.split('.', 2)
-          rest ? "#{head}.*" : group_id
-        end
-
-        # The module its members' classes share (+Expenses+), as the consumer
-        # group list titles a namespace; else the segment.
-        def label(key, members)
-          heads = members.map { (it.reactor&.name || it.label).to_s.split('::').first }.uniq
-          heads.size == 1 && !heads.first.to_s.empty? ? heads.first : key.delete_suffix('.*')
+          key = self.class.key(group_id)
+          !@collapsed || @collapsed.include?(key) ? key : group_id
         end
       end
     end

@@ -175,10 +175,35 @@ module Sourced
           datastar.stream { |sse| sse.patch_elements schema }
         end
 
-        # The boundaries map at full width. ?grouped=true starts by
-        # namespace; ?reads=true or false starts with reads shown or not.
+        # The boundaries map at full width. ?collapsed=expenses,documents
+        # starts with those namespaces collapsed; ?reads=true or false with
+        # reads shown or not.
+        #
+        # Asked by the map itself (a Datastar request, as a namespace is
+        # expanded or collapsed, or reads switched), it's the map as the
+        # signals have it, into the hidden element the map's script moves it
+        # in from; and the URL's query is set to match, so a reload keeps it.
         get '/topology' do
-          render_topology
+          next render_topology unless datastar.sse?
+
+          signals = datastar.signals
+          boundaries = Sourced::UI::Boundaries.build(Sourced.topology, Sourced.router.reactors)
+          collapsed = Array(signals['collapsed']).map(&:to_s) & boundaries.namespaces.keys
+          projections = signals['projections'] != false
+          seed = begin
+            JSON.parse(signals['positions'].to_s).select { |_, at| at.is_a?(Array) && at.size == 2 && at.all?(Numeric) }
+          rescue JSON::ParserError
+            {}
+          end
+          diagram = Components::BoundaryMaps::Diagram.new(boundaries:, collapsed:, projections:, staged: true,
+                                                          anchor: signals['anchor'].to_s, seed:)
+          query = topology_query(boundaries:, collapsed:, projections:)
+          datastar.stream do |sse|
+            sse.patch_elements diagram
+            # Spent: not to be sent along with every request after.
+            sse.patch_signals(positions: '')
+            sse.execute_script "history.replaceState(history.state, '', location.pathname + #{query.to_json})"
+          end
         end
 
         # The map with a box picked: a reactor's (by its group_id), or a
@@ -201,8 +226,7 @@ module Sourced
               sse.execute_script Components::ReactorPanel.push_history(Components::ReactorPanel.url(self, group_id)) unless request.params['history'] == 'pop'
             end
           else
-            # A namespace's box is on the map by namespace only.
-            render_topology(boundaries:, panel:, grouped: Sourced::UI::Boundaries::Group === panel.entry)
+            render_topology(boundaries:, panel:)
           end
         end
 
@@ -334,14 +358,24 @@ module Sourced
 
         # The group_ids of the reactors registered now. The store keeps the
         # offsets of any it has had, those whose classes have gone too.
-        # The Topology page, with +panel+ open if given. The query's flags
-        # (?grouped, ?reads) win over +grouped+.
+        # The Topology page, with +panel+ open if given, as the query has it
+        # (?collapsed, ?reads: see GET /topology).
         def render_topology(boundaries: Sourced::UI::Boundaries.build(Sourced.topology, Sourced.router.reactors),
-                            panel: nil, grouped: false)
-          flag = ->(name) { { 'true' => true, 'false' => false }[request.params[name]] }
-          grouped = flag.('grouped') if request.params.key?('grouped')
-          component(Components::TopologyPage.new(boundaries:, panel:, grouped: grouped || false,
-                                                 projections: flag.('reads')))
+                            panel: nil)
+          collapsed = request.params['collapsed'].to_s.split(',').map { "#{it.strip}.*" }
+          projections = { 'true' => true, 'false' => false }[request.params['reads']]
+          component(Components::TopologyPage.new(boundaries:, panel:, collapsed:, projections:))
+        end
+
+        # The query keeping the map's state: ?collapsed=a,b&reads=false, each
+        # left out when it's the default.
+        def topology_query(boundaries:, collapsed:, projections:)
+          params = []
+          params << "collapsed=#{collapsed.map { Rack::Utils.escape(it.delete_suffix('.*')) }.join(',')}" if collapsed.any?
+          if Components::BoundaryMaps.reads_switch?(boundaries) && !projections
+            params << "reads=#{projections}"
+          end
+          params.empty? ? '' : "?#{params.join('&')}"
         end
 
         def registered_groups = Sourced.router.reactors.map(&:group_id)

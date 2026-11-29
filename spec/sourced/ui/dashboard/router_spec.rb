@@ -173,6 +173,16 @@ RSpec.describe Sourced::UI::Dashboard::App do
     end
   end
 
+  describe 'GET /topology, asked by the map' do
+    it 'patches the map as the signals have it into the hidden element, and keeps the state in the query' do
+      get '/topology', { datastar: { collapsed: ['nope.*'], projections: true, anchor: 'nope.*' }.to_json },
+          'HTTP_ACCEPT' => 'text/event-stream'
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include('datastar-patch-elements', 'id="topology-map-next"', 'data-anchor="nope.*"',
+                                            "history.replaceState(history.state, '', location.pathname + \"\")")
+    end
+  end
+
   describe 'GET /topology/:group_id' do
     it "loads the page with the reactor's box picked and its panel open" do
       get "/topology/#{SpecLight.group_id}"
@@ -184,7 +194,7 @@ RSpec.describe Sourced::UI::Dashboard::App do
       get "/topology/#{SpecLight.group_id}", {}, 'HTTP_ACCEPT' => 'text/event-stream'
       expect(last_response.status).to eq(200)
       expect(last_response.body).to include('datastar-patch-elements', 'id="reactor-panel"', 'class="statechart"',
-                                            "history.pushState(null, '', \"http://example.org/topology/#{SpecLight.group_id}\")")
+                                            "history.pushState(null, '', \"http://example.org/topology/#{SpecLight.group_id}\" + location.search)")
     end
 
     it "pushes nothing for the back button's fetch" do

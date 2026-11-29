@@ -2104,6 +2104,30 @@ a.reactor-pill:hover { border-color: var(--teal-600); border-left-color: var(--t
 .reactor-pill--projector { border-left-color: var(--em-readmodel-stroke); }
 .boundary-map__node--namespace .boundary-map__box { stroke: var(--slate-400); stroke-width: 1.5; }
 .boundary-map__node--namespace .boundary-map__stripe { fill: var(--slate-700); }
+/* A collapsed namespace opens with a click: a stack of boxes behind it. */
+.boundary-map__node--namespace { cursor: pointer; }
+.boundary-map__node--namespace .boundary-map__box { filter: drop-shadow(3px 3px 0 var(--slate-200)) drop-shadow(3px 3px 0 var(--slate-300)); }
+/* An expanded namespace's reactors, framed together, its collapse button
+   in the corner. */
+.boundary-map__frame-box {
+  fill: rgba(241, 245, 249, 0.7);
+  stroke: var(--slate-300);
+  stroke-width: 1.2;
+  stroke-dasharray: 5 4;
+  stroke-linejoin: round;
+}
+.boundary-map__frame-title { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; fill: var(--slate-600); }
+.boundary-map__collapse {
+  cursor: pointer;
+  outline: none;
+
+  rect { fill: white; stroke: var(--slate-300); }
+  path { stroke: var(--slate-600); stroke-width: 1.6; stroke-linecap: round; }
+}
+.boundary-map__collapse:is(:hover, :focus-visible) {
+  rect { stroke: var(--teal-600); }
+  path { stroke: var(--teal-700); }
+}
 
 /* The boundaries map filling the page below the nav (/topology), to pan and zoom */
 /* The page is the nav and the map: the map takes what the nav leaves,
@@ -2177,6 +2201,7 @@ body:has(> .topology-full) {
   }
   button:first-child { border-left: 0; }
   button:hover { background: var(--slate-50); color: var(--teal-700); }
+  button:disabled { background: white; color: var(--slate-400); cursor: default; }
 }
 
 /* The topology map's panel: a picked box's detail, beside the map */
