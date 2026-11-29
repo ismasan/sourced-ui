@@ -24,8 +24,10 @@ module Sourced
           # @param grouped [Boolean] start by namespace
           # @param projections [Boolean, nil] start with reads shown; nil to
           #   show them unless they outnumber the other links
-          def initialize(boundaries:, grouped: false, projections: nil)
+          # @param panel [ReactorPanel, nil] open, its box picked; else the empty one
+          def initialize(boundaries:, grouped: false, projections: nil, panel: nil)
             @boundaries = boundaries
+            @panel = panel || ReactorPanel.empty
             @grouped = boundaries.grouped
             # A click on a box picks it (ReactorPanel), rather than following
             # its link; the picked one is lit.
@@ -46,12 +48,18 @@ module Sourced
           end
 
           def view_template
-            signals = { projections: @shown, grouped: @start_grouped, selected: '' }.to_json
-            div(class: 'topology-full', data: { signals:, 'pan-zoom' => true }) do
+            signals = { projections: @shown, grouped: @start_grouped, selected: @panel.group_id.to_s }.to_json
+            # The back and forward buttons pick the box their URL is for, or
+            # none (boundary_map.js, on popstate): +url+ is its panel's, or
+            # nil for the map alone.
+            navigate = "$selected = evt.detail.id; evt.detail.url && @get(evt.detail.url)"
+            div(class: 'topology-full',
+                data: { signals:, 'pan-zoom' => true, picked: @panel.group_id, 'topology-url' => helpers.url('/topology'),
+                        'on:topology-navigate__window' => navigate }) do
               render_toolbar
               div(class: 'topology-full__body') do
                 div(class: 'topology-full__maps') { render_canvases }
-                render ReactorPanel.empty
+                render @panel
               end
             end
           end

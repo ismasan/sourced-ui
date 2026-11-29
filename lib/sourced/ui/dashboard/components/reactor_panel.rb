@@ -19,6 +19,15 @@ module Sourced
           # The empty panel, hidden until a box is picked.
           def self.empty = new(boundaries: nil, group_id: nil)
 
+          # What's in it: a Boundaries::Reactor or Boundaries::Group, or nil.
+          attr_reader :entry
+
+          # @return [String, nil] the box it's for, when there is one
+          def group_id = @entry && @group_id
+
+          # Whether +group_id+ is a box on the map.
+          def found? = !@entry.nil?
+
           # @param boundaries [Sourced::UI::Boundaries, nil]
           # @param group_id [String, nil] a reactor's, or a namespace's (Boundaries::Group)
           # @param topology [Array<#to_h>] Sourced.topology's nodes, for a reactor's event model
@@ -71,7 +80,7 @@ module Sourced
               div(class: 'reactor-panel__actions') do
                 a(href: page_href, class: 'reactor-panel__open') { 'Open page →' } if page_href
                 button(type: 'button', class: 'reactor-panel__close', aria: { label: 'Close' }, title: 'Close (Esc)',
-                       data: { 'on:click' => "$selected = ''" }) { '×' }
+                       data: { 'on:click' => "$selected = ''; #{self.class.push_history(helpers.url('/topology'))}" }) { '×' }
               end
             end
           end
@@ -313,9 +322,22 @@ module Sourced
             end
           end
 
-          # The Datastar expression that picks +group_id+: the panel's request.
+          # The Datastar expression that picks +group_id+: its URL's request,
+          # which patches the panel in and pushes the URL (Service's
+          # GET /topology/:group_id).
           def self.pick(helpers, group_id)
-            "$selected = #{group_id.to_json}; @get(#{helpers.url("/topology/panel?id=#{Rack::Utils.escape(group_id)}").to_json})"
+            "$selected = #{group_id.to_json}; @get(#{url(helpers, group_id).to_json})"
+          end
+
+          # The page with +group_id+'s box picked.
+          def self.url(helpers, group_id) = helpers.url("/topology/#{Rack::Utils.escape_path(group_id)}")
+
+          # JavaScript pushing +url+ onto the browser's history, unless it's
+          # where it is already (by path: +url+ may be absolute). An
+          # expression, not an if statement, as it's in Datastar expressions
+          # too (the close button's).
+          def self.push_history(url)
+            "location.pathname !== new URL(#{url.to_json}, location).pathname && history.pushState(null, '', #{url.to_json})"
           end
 
           # ---- Helpers ----

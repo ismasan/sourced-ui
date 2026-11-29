@@ -237,6 +237,16 @@ RSpec.describe Sourced::UI::Dashboard::Components::TopologyPage do
     expect(html).to match(/topology-full__canvas" style="display: none" data-show="!\$grouped && \$projections"/)
   end
 
+  it "starts with a box picked and its panel open, closing back to /topology" do
+    panel = Sourced::UI::Dashboard::Components::ReactorPanel.new(boundaries:, group_id: SpecShop::Checkout.group_id,
+                                                                 topology: Sourced::Topology.build(SpecShop::REACTORS),
+                                                                 reactors: SpecShop::REACTORS)
+    html = render(panel:)
+    expect(html).to include('&quot;selected&quot;:&quot;spec_shop.checkout&quot;', 'class="reactor-panel is-open"',
+                            'data-topology-url="/topology"', 'data-on:topology-navigate__window=',
+                            "history.pushState(null, '', &quot;/topology&quot;)")
+  end
+
   it 'says so when nothing crosses' do
     html = described_class.new(boundaries: Sourced::UI::Boundaries.build(Sourced::Topology.build([SpecLight]), [SpecLight]))
                           .call(context: Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology', '/topology')))
@@ -255,7 +265,7 @@ RSpec.describe Sourced::UI::Dashboard::Components::BoundaryMaps do
     boundaries = Sourced::UI::Boundaries.build(Sourced::Topology.build(SpecShop::REACTORS), SpecShop::REACTORS)
     context = Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology', '/topology'))
     html = described_class.new(boundaries:).call(context:)
-    expect(html).to include('data-on:click__prevent="$selected = &quot;spec_shop.checkout&quot;; @get(&quot;/topology/panel?id=spec_shop.checkout&quot;)',
+    expect(html).to include('data-on:click__prevent="$selected = &quot;spec_shop.checkout&quot;; @get(&quot;/topology/spec_shop.checkout&quot;)',
                             %(data-class:is-selected="$selected == &quot;spec_shop.checkout&quot;"), 'id="reactor-panel"')
   end
 end
@@ -300,7 +310,7 @@ RSpec.describe Sourced::UI::Dashboard::Components::ReactorPanel do
   it "lists a namespace's reactors, each opening its own panel" do
     html = render('spec_shop.*')
     expect(html).to include('kind-badge--namespace', '6 reactors',
-                            %(data-on:click="$selected = &quot;spec_shop.orders&quot;; @get(&quot;/topology/panel?id=spec_shop.orders&quot;)"))
+                            %(data-on:click="$selected = &quot;spec_shop.orders&quot;; @get(&quot;/topology/spec_shop.orders&quot;)"))
   end
 
   it 'starts empty and hidden' do

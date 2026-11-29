@@ -16,10 +16,12 @@ module Sourced
           # @param boundaries [Sourced::UI::Boundaries]
           # @param grouped [Boolean] start by namespace
           # @param projections [Boolean, nil] start with reads shown, or nil for the default
-          def initialize(boundaries:, grouped: false, projections: nil)
+          # @param panel [ReactorPanel, nil] a box's, open, its box picked (/topology/:group_id)
+          def initialize(boundaries:, grouped: false, projections: nil, panel: nil)
             @boundaries = boundaries
             @grouped = grouped
             @projections = projections
+            @panel = panel
           end
 
           def view_template
@@ -33,7 +35,7 @@ module Sourced
                   end
                 end
               else
-                BoundaryMaps(boundaries: @boundaries, grouped: @grouped, projections: @projections)
+                BoundaryMaps(boundaries: @boundaries, grouped: @grouped, projections: @projections, panel: @panel)
               end
             end
           end

@@ -173,11 +173,30 @@ RSpec.describe Sourced::UI::Dashboard::App do
     end
   end
 
-  describe 'GET /topology/panel' do
-    it "streams a reactor's panel in" do
-      get '/topology/panel', id: SpecLight.group_id
+  describe 'GET /topology/:group_id' do
+    it "loads the page with the reactor's box picked and its panel open" do
+      get "/topology/#{SpecLight.group_id}"
       expect(last_response.status).to eq(200)
-      expect(last_response.body).to include('datastar-patch-elements', 'id="reactor-panel"', 'class="statechart"')
+      expect(last_response.content_type).to include('text/html')
+    end
+
+    it "streams a reactor's panel in when a click fetches it, and pushes its URL" do
+      get "/topology/#{SpecLight.group_id}", {}, 'HTTP_ACCEPT' => 'text/event-stream'
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include('datastar-patch-elements', 'id="reactor-panel"', 'class="statechart"',
+                                            "history.pushState(null, '', \"http://example.org/topology/#{SpecLight.group_id}\")")
+    end
+
+    it "pushes nothing for the back button's fetch" do
+      get "/topology/#{SpecLight.group_id}", { history: 'pop' }, 'HTTP_ACCEPT' => 'text/event-stream'
+      expect(last_response.body).to include('id="reactor-panel"')
+      expect(last_response.body).not_to include('<script')
+      expect(last_response.body).to include('datastar-patch-elements')
+    end
+
+    it "is 404 for a group that's no box on the map" do
+      get '/topology/nope'
+      expect(last_response.status).to eq(404)
     end
   end
 

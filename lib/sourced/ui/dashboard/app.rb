@@ -164,16 +164,6 @@ module Sourced
           component(Components::OffsetsPage.new(result:, groups:, selected_group: group_id))
         end
 
-        # The topology map's panel for a box clicked: a reactor's, or a
-        # namespace's (?id=expenses.*).
-        get '/topology/panel' do
-          reactors = Sourced.router.reactors
-          boundaries = Sourced::UI::Boundaries.build(Sourced.topology, reactors)
-          panel = Components::ReactorPanel.new(boundaries:, group_id: request.params['id'].to_s,
-                                               topology: Sourced.topology, reactors:)
-          datastar.stream { |sse| sse.patch_elements panel }
-        end
-
         # A message's payload schema, patched into MessageName's dialog.
         get '/messages/schema' do
           klass = Sourced::Message.registry[request.params['type'].to_s]
@@ -188,13 +178,32 @@ module Sourced
         # The boundaries map at full width. ?grouped=true starts by
         # namespace; ?reads=true or false starts with reads shown or not.
         get '/topology' do
+          render_topology
+        end
+
+        # The map with a box picked: a reactor's (by its group_id), or a
+        # namespace's (expenses.*), lit, and its detail open in the panel.
+        #
+        # Loaded, it's the whole page. Fetched by a click on a box (a Datastar
+        # request), it's the panel, patched in, and this URL pushed onto the
+        # browser's history, so the back button goes back to the box before.
+        # ?history=pop is the back button's own fetch (boundary_map.js), the
+        # URL already the browser's: nothing pushed.
+        get '/topology/:group_id' do |group_id:|
           reactors = Sourced.router.reactors
-          flag = ->(name) { { 'true' => true, 'false' => false }[request.params[name]] }
-          component(Components::TopologyPage.new(
-            boundaries: Sourced::UI::Boundaries.build(Sourced.topology, reactors),
-            grouped: flag.('grouped') || false,
-            projections: flag.('reads')
-          ))
+          boundaries = Sourced::UI::Boundaries.build(Sourced.topology, reactors)
+          panel = Components::ReactorPanel.new(boundaries:, group_id:, topology: Sourced.topology, reactors:)
+          halt 404, 'Not found' unless panel.found?
+
+          if datastar.sse?
+            datastar.stream do |sse|
+              sse.patch_elements panel
+              sse.execute_script Components::ReactorPanel.push_history(Components::ReactorPanel.url(self, group_id)) unless request.params['history'] == 'pop'
+            end
+          else
+            # A namespace's box is on the map by namespace only.
+            render_topology(boundaries:, panel:, grouped: Sourced::UI::Boundaries::Group === panel.entry)
+          end
         end
 
         get '/reactors/:group_id' do |group_id:|
@@ -325,6 +334,16 @@ module Sourced
 
         # The group_ids of the reactors registered now. The store keeps the
         # offsets of any it has had, those whose classes have gone too.
+        # The Topology page, with +panel+ open if given. The query's flags
+        # (?grouped, ?reads) win over +grouped+.
+        def render_topology(boundaries: Sourced::UI::Boundaries.build(Sourced.topology, Sourced.router.reactors),
+                            panel: nil, grouped: false)
+          flag = ->(name) { { 'true' => true, 'false' => false }[request.params[name]] }
+          grouped = flag.('grouped') if request.params.key?('grouped')
+          component(Components::TopologyPage.new(boundaries:, panel:, grouped: grouped || false,
+                                                 projections: flag.('reads')))
+        end
+
         def registered_groups = Sourced.router.reactors.map(&:group_id)
 
         def per_page
