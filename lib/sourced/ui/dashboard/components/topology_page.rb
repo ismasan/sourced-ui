@@ -16,9 +16,11 @@ module Sourced
           # @param boundaries [Sourced::UI::Boundaries]
           # @param collapsed [Array<String>] the namespaces to start collapsed (+expenses.*+)
           # @param projections [Boolean, nil] start with reads shown, or nil for the default
+          # @param clients [Boolean] start with clients shown
           # @param panel [ReactorPanel, nil] a box's, open, its box picked (/topology/:group_id)
-          def initialize(boundaries:, collapsed: [], projections: nil, panel: nil)
+          def initialize(boundaries:, collapsed: [], projections: nil, clients: true, panel: nil)
             @boundaries = boundaries
+            @clients = clients
             @collapsed = collapsed
             @projections = projections
             @panel = panel
@@ -35,7 +37,7 @@ module Sourced
                   end
                 end
               else
-                BoundaryMaps(boundaries: @boundaries, collapsed: @collapsed, projections: @projections, panel: @panel)
+                BoundaryMaps(boundaries: @boundaries, collapsed: @collapsed, projections: @projections, clients: @clients, panel: @panel)
               end
             end
           end

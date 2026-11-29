@@ -39,6 +39,21 @@ RSpec.describe Sourced::UI::StressLayout do
     expect(layout.hulls.keys).to eq([:g])
   end
 
+  it 'hangs a stub just off its owner, on its far side from the rest' do
+    layout = described_class.new(ids.map { node(it) } + [node('stub')], edges, stubs: { 'stub' => 'far1' })
+    d = ->(a, b) { pa = middle(layout, a); pb = middle(layout, b); Math.hypot(pa[0] - pb[0], pa[1] - pb[1]) }
+    expect(d.('stub', 'far1')).to be < (ids - ['far1']).map { d.('stub', it) }.min
+    # Further from the hub than its owner is.
+    expect(d.('stub', 'hub')).to be > d.('far1', 'hub')
+  end
+
+  it 'keeps a node linked to nothing near its group, however long the rest runs' do
+    chain = (1..8).map { "c#{it}" }
+    layout = described_class.new((chain + ['lone']).map { node(it) }, chain.each_cons(2).to_a, groups: { g: %w[c1 c2 lone] })
+    d = ->(a, b) { pa = middle(layout, a); pb = middle(layout, b); Math.hypot(pa[0] - pb[0], pa[1] - pb[1]) }
+    expect(%w[c1 c2].map { d.('lone', it) }.min).to be < described_class::UNIT * 1.75
+  end
+
   it 'lays out nothing, or one node' do
     expect(described_class.new([], []).boxes).to eq({})
     expect(described_class.new([node('a')], []).boxes.fetch('a')).to have_attributes(x: 0, y: 0)

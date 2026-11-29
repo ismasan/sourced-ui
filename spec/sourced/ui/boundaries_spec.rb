@@ -109,6 +109,23 @@ RSpec.describe Sourced::UI::Components::BoundaryMap do
     expect(html.scan('class="boundary-map__node ').size).to eq(5)
   end
 
+  it 'draws, with clients, a client sending each reactor its commands from outside, just beside it' do
+    map = described_class.new(boundaries, clients: true)
+    html = map.call
+    client = "#{described_class::CLIENT}#{SpecShop::Orders.group_id}"
+    expect(html).to include(%(data-node="#{client}"), %(data-ends="#{client} #{SpecShop::Orders.group_id}"), '>PlaceOrder<')
+    expect(html).not_to include('· 1 from outside')
+    # One for each reactor taking commands from outside, none for the rest.
+    expect(html.scan('class="boundary-map__client"').size).to eq(boundaries.reactors.count { it.entries.any? })
+    boxes = map.instance_variable_get(:@boxes)
+    middle = ->(id) { boxes.fetch(id).then { [it.x, it.y] } }
+    far = ->(a, b) { Math.hypot(middle.(a)[0] - middle.(b)[0], middle.(a)[1] - middle.(b)[1]) }
+    others = boxes.keys - [client, SpecShop::Orders.group_id]
+    expect(far.(client, SpecShop::Orders.group_id)).to be < others.map { far.(client, it) }.min
+
+    expect(described_class.new(boundaries).call).not_to include('boundary-map__client')
+  end
+
   it 'draws a reactor linked to none, reads or not: only read models go with the reads' do
     reactors = SpecShop::REACTORS + [SpecLight]
     lonely = Sourced::UI::Boundaries.build(Sourced::Topology.build(reactors), reactors)
@@ -397,7 +414,7 @@ RSpec.describe Sourced::UI::Dashboard::Components::TopologyPage do
 
   it 'starts with the namespaces and reads as given' do
     html = render(collapsed: ['spec_shop.*'], projections: false)
-    expect(html).to include('{&quot;projections&quot;:false,&quot;collapsed&quot;:[&quot;spec_shop.*&quot;],&quot;selected&quot;:&quot;&quot;',
+    expect(html).to include('{&quot;projections&quot;:false,&quot;clients&quot;:true,&quot;collapsed&quot;:[&quot;spec_shop.*&quot;],&quot;selected&quot;:&quot;&quot;',
                             'data-node="spec_shop.*"')
     expect(html).not_to include('data-frame=', 'data-node="spec_shop.checkout"')
   end

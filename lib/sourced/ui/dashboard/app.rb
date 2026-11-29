@@ -176,8 +176,8 @@ module Sourced
         end
 
         # The boundaries map at full width. ?collapsed=expenses,documents
-        # starts with those namespaces collapsed; ?reads=true or false with
-        # reads shown or not.
+        # starts with those namespaces collapsed; ?reads=false with reads
+        # hidden, and ?clients=false with no clients drawn.
         #
         # Asked by the map itself (a Datastar request, as a namespace is
         # expanded or collapsed, or reads switched), it's the map as the
@@ -190,14 +190,15 @@ module Sourced
           boundaries = Sourced::UI::Boundaries.build(Sourced.topology, Sourced.router.reactors)
           collapsed = Array(signals['collapsed']).map(&:to_s) & boundaries.namespaces.keys
           projections = signals['projections'] != false
+          clients = signals['clients'] != false
           seed = begin
             JSON.parse(signals['positions'].to_s).select { |_, at| at.is_a?(Array) && at.size == 2 && at.all?(Numeric) }
           rescue JSON::ParserError
             {}
           end
-          diagram = Components::BoundaryMaps::Diagram.new(boundaries:, collapsed:, projections:, staged: true,
+          diagram = Components::BoundaryMaps::Diagram.new(boundaries:, collapsed:, projections:, clients:, staged: true,
                                                           anchor: signals['anchor'].to_s, seed:)
-          query = topology_query(boundaries:, collapsed:, projections:)
+          query = topology_query(boundaries:, collapsed:, projections:, clients:)
           datastar.stream do |sse|
             sse.patch_elements diagram
             # Spent: not to be sent along with every request after.
@@ -364,17 +365,19 @@ module Sourced
                             panel: nil)
           collapsed = request.params['collapsed'].to_s.split(',').map { "#{it.strip}.*" }
           projections = { 'true' => true, 'false' => false }[request.params['reads']]
-          component(Components::TopologyPage.new(boundaries:, panel:, collapsed:, projections:))
+          clients = request.params['clients'] != 'false'
+          component(Components::TopologyPage.new(boundaries:, panel:, collapsed:, projections:, clients:))
         end
 
-        # The query keeping the map's state: ?collapsed=a,b&reads=false, each
-        # left out when it's the default.
-        def topology_query(boundaries:, collapsed:, projections:)
+        # The query keeping the map's state: ?collapsed=a,b&reads=false&clients=false,
+        # each left out when it's the default.
+        def topology_query(boundaries:, collapsed:, projections:, clients:)
           params = []
           params << "collapsed=#{collapsed.map { Rack::Utils.escape(it.delete_suffix('.*')) }.join(',')}" if collapsed.any?
           if Components::BoundaryMaps.reads_switch?(boundaries) && !projections
             params << "reads=#{projections}"
           end
+          params << 'clients=false' if !clients && Components::BoundaryMaps.clients_switch?(boundaries)
           params.empty? ? '' : "?#{params.join('&')}"
         end
 

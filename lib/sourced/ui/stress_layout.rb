@@ -12,7 +12,9 @@ module Sourced
     # 1. Each pair of nodes has an ideal distance: how many links apart they
     #    are (as if the links had no direction), times UNIT. Two nodes of the
     #    same group are ideally closer, and two of different groups further
-    #    apart, so groups clump.
+    #    apart, so groups clump. A stub (a node hanging off one other, its
+    #    owner) is ideally STUB from its owner, and STUB further than it from
+    #    everything else: just beside it, on its far side from the rest.
     # 2. Positions start where +seed+ has them (a drawing being redrawn, so
     #    what's there stays put), or else from classical multidimensional
     #    scaling of the ideal distances: the same every time.
@@ -38,6 +40,9 @@ module Sourced
       ITERATIONS = 400
       SPREAD_X = 1.25       # boxes are wide: room across rather than down
       ROUNDS = 40           # of separating boxes and hulls
+      STUB = 0.75 * UNIT    # a stub's ideal distance from its owner
+      UNLINKED = 2          # links apart, as far as stress goes, for nodes not linked at all
+      LOOSE = 0.05          # how hard those are drawn together, further than that
 
       attr_reader :boxes, :hulls, :titles, :width, :height
 
@@ -50,7 +55,9 @@ module Sourced
       # @param pad [Numeric] inside a hull, around its nodes
       # @param head [Numeric] a hull's title strip's height
       # @param head_w [Hash{Object => Numeric}] group id => its title strip's width
-      def initialize(nodes, edges, groups: {}, seed: {}, pad: 16, head: 24, head_w: {})
+      # @param stubs [Hash{Object => Object}] stub node id => its owner's, a
+      #   node that isn't a stub itself; linked to it, whatever +edges+ say
+      def initialize(nodes, edges, groups: {}, seed: {}, pad: 16, head: 24, head_w: {}, stubs: {})
         @nodes = nodes
         @ids = nodes.map(&:id)
         @index = @ids.each_with_index.to_h
@@ -60,6 +67,8 @@ module Sourced
         @pad = pad
         @head = head
         @head_w = head_w
+        @stubs = stubs.filter_map { |s, o| [@index[s], @index[o]] if @index.key?(s) && @index.key?(o) && !stubs.key?(o) }.to_h
+        edges = edges.reject { |a, b| stubs.key?(a) || stubs.key?(b) } + stubs.to_a
         @links = edges.filter_map { |a, b| [@index[a], @index[b]] if @index.key?(a) && @index.key?(b) && a != b }.uniq
         @boxes = {}
         @hulls = {}
@@ -80,11 +89,18 @@ module Sourced
       private
 
       # Links apart, by breadth first from each node; a node it doesn't
-      # reach, one further than the furthest it does.
+      # reach, UNLINKED: near, not as far as the graph is wide, so what's
+      # linked to nothing sits by the rest (its group's, in a group).
       def ideal_distances
         n = @ids.size
         near = Array.new(n) { [] }
-        @links.each { |a, b| near[a] << b; near[b] << a }
+        # Stubs' distances are their owners' (#hang_stubs): not counted here.
+        @links.each do |a, b|
+          next if @stubs.key?(a) || @stubs.key?(b)
+
+          near[a] << b
+          near[b] << a
+        end
         hops = Array.new(n) do |i|
           seen = Array.new(n)
           seen[i] = 0
@@ -99,7 +115,11 @@ module Sourced
           end
           seen
         end
-        far = (hops.flatten.compact.max || 0) + 1
+        far = UNLINKED
+        # Pairs that aren't linked, nor in one group: kept at least their
+        # distance apart, but drawn together only weakly (LOOSE, #majorize),
+        # else a node with no links is pulled to the middle of everything.
+        @loose = Array.new(n) { |i| Array.new(n) { |j| i != j && hops[i][j].nil? && !(@group_of[@ids[i]] && @group_of[@ids[i]] == @group_of[@ids[j]]) } }
         @d = Array.new(n) do |i|
           Array.new(n) do |j|
             next 0.0 if i == j
@@ -111,6 +131,23 @@ module Sourced
             elsif gi && gj then d + UNIT * APART
             else d
             end
+          end
+        end
+        hang_stubs
+      end
+
+      # A stub's distances: its owner's, and STUB more; STUB from its owner.
+      def hang_stubs
+        return if @stubs.empty?
+
+        base = ->(j) { @stubs.fetch(j, j) }
+        @stubs.each do |s, owner|
+          @ids.each_index do |j|
+            next if j == s
+
+            d = j == owner ? STUB : (base.(j) == owner ? 0 : @d[owner][base.(j)]) + STUB + (@stubs.key?(j) ? STUB : 0)
+            @d[s][j] = @d[j][s] = d
+            @loose[s][j] = @loose[j][s] = j != owner && base.(j) != owner && @loose[owner][base.(j)]
           end
         end
       end
@@ -212,10 +249,13 @@ module Sourced
               end
               d = @d[i][j]
               w = 1.0 / (d * d)
+              w *= LOOSE if @loose[i][j] && dist >= d
               sx += w * (@x[j] + d * dx / dist)
               sy += w * (@y[j] + d * dy / dist)
               sw += w
             end
+            next if sw.zero?
+
             nx = sx / sw
             ny = sy / sw
             moved += Math.hypot(nx - @x[i], ny - @y[i])
@@ -350,13 +390,15 @@ module Sourced
       end
 
       # A group's hull: around its boxes, each with round corners +pad+ out,
-      # and its title strip above them, at the top left.
+      # and its title strip above the topmost.
       def hull(group, members)
         points = []
         arc = ->(cx, cy, from) { 5.times { |k| a = from + k * Math::PI / 8; points << [cx + Math.cos(a) * @pad, cy + Math.sin(a) * @pad] } }
         rects = members.map { rect(@index.fetch(it)) }
-        top = rects.map { it[1] }.min
-        left = rects.map { it[0] }.min
+        # Over the topmost box, not the corner of them all: members spread
+        # corner to corner would leave the hull a wedge of nothing to take
+        # the title in.
+        left, top = rects.min_by { [it[1], it[0]] }
         title = [left, top - @pad - @head, left + @head_w.fetch(group, 0), top - @pad]
         @titles[group] = [title[0], title[1]]
         (rects + [title]).each do |x1, y1, x2, y2|

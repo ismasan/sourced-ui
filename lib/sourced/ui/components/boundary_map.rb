@@ -18,6 +18,12 @@ module Sourced
       # links, and the reactors only they link (most read models), so the
       # reactors that drive each other stand out.
       #
+      # With +clients+, each reactor (or collapsed namespace) taking commands
+      # from outside (Reactor#entries: no reactor dispatches them, so a UI,
+      # an API or a script does) gets a client box of its own beside it, an
+      # arrow from it labelled with them. Laid out as a stub (StressLayout),
+      # it hangs just off its reactor, on the side away from the rest.
+      #
       # Hovering a reactor dims every arrow but its own.
       #
       # Laid out by StressLayout, with no direction to it: reactors that send
@@ -43,6 +49,9 @@ module Sourced
         FRAME_HEAD = 22    # a frame's title strip, above its members
         BUTTON = 18        # a frame's collapse button, square
         SPREAD = 26        # between arrows joining the same two boxes, at their middles
+        CLIENT_W = 92      # a client's box
+        CLIENT_H = 30
+        CLIENT = 'client:' # a client's id, before its reactor's
 
         KINDS = %i[command event projection].freeze
 
@@ -57,9 +66,10 @@ module Sourced
         # @param frame_data [#call, nil] a frame's key => +data-+ attributes for
         #   its collapse button
         # @param seed [Hash{String => Array}] group_id => [x, y], where its box's
-        #   middle is drawn now
+        #   middle is drawn now (a client's id is CLIENT and its reactor's)
+        # @param clients [Boolean] whether to draw where commands from outside come in
         def initialize(boundaries, href: nil, projections: true, title: 'Reactor boundaries', node_data: nil,
-                       frames: {}, frame_data: nil, seed: {})
+                       frames: {}, frame_data: nil, seed: {}, clients: false)
           @boundaries = boundaries
           @seed = seed
           @href = href
@@ -74,6 +84,15 @@ module Sourced
           # A collapsed namespace is drawn linked or not: it's there to open.
           @reactors = boundaries.reactors.select { shown.include?(it.group_id) || Boundaries::Group === it }
           drawn = @reactors.map(&:group_id).to_set
+          @clients = clients ? @reactors.select { it.entries.any? }.to_h { ["#{CLIENT}#{it.group_id}", it] } : {}
+          @links += @clients.each_with_index.map do |(id, reactor), i|
+            crossings = reactor.entries.uniq.map do |message|
+              Boundaries::Crossing.new(from: id, to: reactor.group_id, message:, name: boundaries.name_of(message),
+                                       kind: :command, relation: :dispatches, via: nil)
+            end
+            Boundaries::Link.new(id: "client-link-#{i + 1}", from: id, to: reactor.group_id, kind: :command, crossings:)
+          end
+          @size = @reactors.to_h { [it.group_id, [BOX_W, BOX_H]] }.merge(@clients.keys.to_h { [it, [CLIENT_W, CLIENT_H]] })
           @frames = frames.filter_map do |key, frame|
             members = frame[:members].select { drawn.include?(it) }
             [key, frame.merge(members:)] if members.any?
@@ -136,6 +155,7 @@ module Sourced
             @frames.each { |key, frame| draw_frame(s, key, frame) }
             @links.each { draw_line(s, it) }
             @reactors.each { draw_reactor(s, it) }
+            @clients.each { |id, reactor| draw_client(s, id, reactor) }
             @links.each { draw_label(s, it) }
           end
         end
@@ -147,11 +167,13 @@ module Sourced
         # and its title strip's top left), @paths (each link's SVG path) and
         # @width and @height.
         def compose
-          ids = @reactors.map(&:group_id)
+          stubs = @clients.transform_values(&:group_id)
+          # A framed reactor's client is framed with it.
+          groups = @frames.transform_values { |frame| frame[:members] + stubs.select { |_, owner| frame[:members].include?(owner) }.keys }
           layout = StressLayout.new(
-            ids.map { StressLayout::Node.new(id: it, w: BOX_W, h: BOX_H) }, @links.map { [it.from, it.to] },
-            groups: @frames.transform_values { it[:members] }, seed: seeds, pad: FRAME_PAD, head: FRAME_HEAD,
-            head_w: @frames.keys.to_h { [it, frame_title_w(it)] }
+            @size.map { |id, (w, h)| StressLayout::Node.new(id:, w:, h:) }, @links.map { [it.from, it.to] },
+            groups:, seed: seeds, pad: FRAME_PAD, head: FRAME_HEAD,
+            head_w: @frames.keys.to_h { [it, frame_title_w(it)] }, stubs:
           )
           @width = layout.width
           @height = layout.height
@@ -183,10 +205,14 @@ module Sourced
               at = [members.sum(&:first) / members.size, members.sum(&:last) / members.size] if members.any?
             end
             out[id] = at if at
-          end
+          end.merge(@seed.slice(*@clients.keys))
         end
 
-        def centre(id) = @boxes.fetch(id).then { [it.x + BOX_W / 2.0, it.y + BOX_H / 2.0] }
+        def centre(id)
+          box = @boxes.fetch(id)
+          w, h = @size.fetch(id)
+          [box.x + w / 2.0, box.y + h / 2.0]
+        end
 
         # From +from+'s box to +to+'s, bowed +offset+ out from straight, to
         # the side of the way from +a+ to +b+ (the two, in order).
@@ -199,20 +225,21 @@ module Sourced
           nx, ny = len.zero? ? [0, 1] : [-(cb[1] - ca[1]) / len, (cb[0] - ca[0]) / len]
           # A quadratic's middle is halfway to its control point.
           c = [(p0[0] + p2[0]) / 2.0 + nx * offset * 2, (p0[1] + p2[1]) / 2.0 + ny * offset * 2]
-          s = rim(p0, c)
-          e = rim(p2, c)
+          s = rim(p0, c, @size.fetch(from))
+          e = rim(p2, c, @size.fetch(to))
           c1 = [s[0] + (c[0] - s[0]) * 2 / 3.0, s[1] + (c[1] - s[1]) * 2 / 3.0]
           c2 = [e[0] + (c[0] - e[0]) * 2 / 3.0, e[1] + (c[1] - e[1]) * 2 / 3.0]
           "M #{f s[0]} #{f s[1]} C #{f c1[0]} #{f c1[1]} #{f c2[0]} #{f c2[1]} #{f e[0]} #{f e[1]}"
         end
 
-        # Where a line from a box's middle towards +towards+ leaves the box.
-        def rim(middle, towards)
+        # Where a line from a box's middle towards +towards+ leaves the box,
+        # +w+ by +h+.
+        def rim(middle, towards, (w, h))
           dx = towards[0] - middle[0]
           dy = towards[1] - middle[1]
           return middle if dx.zero? && dy.zero?
 
-          t = [dx.zero? ? Float::INFINITY : BOX_W / 2.0 / dx.abs, dy.zero? ? Float::INFINITY : BOX_H / 2.0 / dy.abs].min
+          t = [dx.zero? ? Float::INFINITY : w / 2.0 / dx.abs, dy.zero? ? Float::INFINITY : h / 2.0 / dy.abs].min
           [middle[0] + dx * t, middle[1] + dy * t]
         end
 
@@ -267,7 +294,24 @@ module Sourced
           end
 
           entries = reactor.entries.size
-          entries.zero? ? kind.to_s : "#{kind} · #{entries} from outside"
+          # A client beside it says so.
+          entries.zero? || @clients.any? ? kind.to_s : "#{kind} · #{entries} from outside"
+        end
+
+        # Where +reactor+'s commands from outside come in: a box of its own,
+        # lit and dimmed along with its line.
+        def draw_client(s, id, reactor)
+          box = @boxes.fetch(id)
+          s.g(class: 'boundary-map__client', data: { node: id, ends: "#{id} #{reactor.group_id}" }) do
+            s.title { "Commands sent to #{reactor.label} from outside its reactors: a UI, an API or a script" }
+            s.rect(x: box.x, y: box.y, width: CLIENT_W, height: CLIENT_H, rx: CLIENT_H / 2.0, class: 'boundary-map__box')
+            # A person: a head and shoulders.
+            cx = box.x + 18
+            cy = box.y + CLIENT_H / 2.0
+            s.circle(cx: f(cx), cy: f(cy - 4), r: 3.5, class: 'boundary-map__client-icon')
+            s.path(d: "M #{f cx - 6} #{f cy + 8} a 6 6 0 0 1 12 0", class: 'boundary-map__client-icon')
+            s.text(x: f(box.x + 30), y: f(cy + 4), class: 'boundary-map__client-name') { 'Client' }
+          end
         end
 
         def tooltip(reactor)
@@ -318,7 +362,7 @@ module Sourced
         #
         # @return [Hash{String => Hash}] link id => {x:, y:, w:, h:, anchor:}, its box's top left
         def place_labels
-          taken = @boxes.values.map { [it.x, it.y, it.x + BOX_W, it.y + BOX_H] } +
+          taken = @boxes.map { |id, box| w, h = @size.fetch(id); [box.x, box.y, box.x + w, box.y + h] } +
                   @titles.map { |key, (x, y)| [x, y, x + frame_title_w(key), y + FRAME_HEAD] }
           labelled = @links.select { @labels.fetch(it.id).any? }
           labelled.sort_by { -@labels.fetch(it.id).size }.to_h do |link|
@@ -405,6 +449,8 @@ module Sourced
           return [] if link.kind == :projection
 
           names = link.crossings.map { @short.fetch(it.name) }.uniq
+          # A client's, all one way in: how many, past a few.
+          return ["#{names.size} commands"] if @clients.key?(link.from) && names.size > MAX_LINES
 
           names = names.first(MAX_LINES - 1) + ["+#{names.size - MAX_LINES + 1} more"] if names.size > MAX_LINES
           names

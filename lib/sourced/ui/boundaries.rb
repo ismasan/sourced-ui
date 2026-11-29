@@ -93,6 +93,9 @@ module Sourced
 
       def empty? = @crossings.empty?
 
+      # A message's class name, from its type.
+      def name_of(id) = @messages.dig(id, :name) || Sourced::Message.registry[id]&.name || id
+
       # The same boundaries a level up: reactors sharing the first segment of
       # their group_id in one Group, as the dashboard's consumer group list
       # groups them. See Grouped.
@@ -200,7 +203,6 @@ module Sourced
         @reactor_classes.select { name.start_with?("#{it.name}::") }.max_by { it.name.length }&.group_id
       end
 
-      def name_of(id) = @messages.dig(id, :name) || Sourced::Message.registry[id]&.name || id
 
       def kind_of(id)
         type = @messages.dig(id, :type)
@@ -275,6 +277,8 @@ module Sourced
         def empty? = @crossings.empty?
 
         def reactor(group_id) = @reactors.find { it.group_id == group_id }
+
+        def name_of(id) = @boundaries.name_of(id)
 
         private
 

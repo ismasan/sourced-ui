@@ -19,7 +19,8 @@ module Sourced
         # together. A click on a collapsed one expands it; its frame's button
         # collapses it again. Each change, as the Reads switch's, asks the
         # server for the map as it now is (Diagram, from GET /topology), with
-        # the signals: +collapsed+, the namespaces collapsed, and +projections+.
+        # the signals: +collapsed+, the namespaces collapsed, +projections+ and
+        # +clients+ (where commands from outside come in, drawn or not).
         # The map comes into a hidden element (Diagram::NEXT_ID), and the
         # script moves it in, its boxes gliding from where they were.
         class BoundaryMaps < Component
@@ -38,13 +39,15 @@ module Sourced
             # @param boundaries [Sourced::UI::Boundaries]
             # @param collapsed [Array<String>] namespace keys (+expenses.*+)
             # @param projections [Boolean] reads shown
+            # @param clients [Boolean] commands from outside shown coming in
             # @param staged [Boolean] into the hidden element, to be moved in
             # @param anchor [String, nil] the box or frame the change was made
             #   at, which the script keeps where it was on the screen
             # @param seed [Hash{String => Array}] where each box's middle is
             #   drawn now (the script's topologyPositions), to start from
-            def initialize(boundaries:, collapsed:, projections:, staged: false, anchor: nil, seed: {})
+            def initialize(boundaries:, collapsed:, projections:, clients: true, staged: false, anchor: nil, seed: {})
               @boundaries = boundaries
+              @clients = clients
               @seed = seed
               # Only a namespace that would be framed, expanded, is drawn
               # collapsed: one with a reactor on the map (with reads or
@@ -63,7 +66,7 @@ module Sourced
               div(**attrs) do
                 map = Sourced::UI::Components::BoundaryMap.new(
                   @boundaries.view(collapsed: @collapsed), href:, projections: @projections, title: 'Reactor boundaries',
-                  node_data: method(:node_data), frames:, frame_data: method(:collapse_data), seed: @seed
+                  node_data: method(:node_data), frames:, frame_data: method(:collapse_data), seed: @seed, clients: @clients
                 )
                 if map.empty?
                   p(class: 'muted topology__none') { 'Every reactor here is a read model: switch reads on to see them.' }
@@ -125,14 +128,20 @@ module Sourced
           # @param collapsed [Array<String>] the namespaces to start collapsed
           # @param projections [Boolean, nil] start with reads shown; nil for
           #   the default, shown
+          # @param clients [Boolean, nil] start with clients shown; nil for
+          #   the default, shown
           # @param panel [ReactorPanel, nil] open, its box picked; else the empty one
-          def initialize(boundaries:, collapsed: [], projections: nil, panel: nil)
+          def initialize(boundaries:, collapsed: [], projections: nil, clients: nil, panel: nil)
             @boundaries = boundaries
             @panel = panel || ReactorPanel.empty
             @collapsed = collapsed & boundaries.namespaces.keys
             @toggle = self.class.reads_switch?(boundaries)
             @shown = !@toggle || projections != false
+            @clients = clients != false
           end
+
+          # Whether any commands come in from outside, to show coming in.
+          def self.clients_switch?(boundaries) = boundaries.reactors.any? { it.entries.any? }
 
           # Whether there are reads to switch off, and something left then.
           def self.reads_switch?(boundaries)
@@ -141,7 +150,7 @@ module Sourced
           end
 
           def view_template
-            signals = { projections: @shown, collapsed: @collapsed, selected: @panel.group_id.to_s, anchor: '', positions: '' }.to_json
+            signals = { projections: @shown, clients: @clients, collapsed: @collapsed, selected: @panel.group_id.to_s, anchor: '', positions: '' }.to_json
             # The back and forward buttons pick the box their URL is for, or
             # none (boundary_map.js, on popstate): +url+ is its panel's, or
             # nil for the map alone.
@@ -152,7 +161,7 @@ module Sourced
               render_toolbar
               div(class: 'topology-full__body') do
                 div(class: 'topology-full__maps') do
-                  render Diagram.new(boundaries: @boundaries, collapsed: @collapsed, projections: @shown)
+                  render Diagram.new(boundaries: @boundaries, collapsed: @collapsed, projections: @shown, clients: @clients)
                   div(id: Diagram::NEXT_ID, hidden: true)
                 end
                 render @panel
@@ -177,6 +186,7 @@ module Sourced
               div(class: 'chart-card__tools') do
                 render_namespaces
                 render_reads
+                render_clients
                 render_key
                 div(class: 'zoom-controls', role: 'group', aria: { label: 'Zoom' }) do
                   button(type: 'button', data: { zoom: 'out' }, title: 'Zoom out (-)', aria: { label: 'Zoom out' }) { '−' }
@@ -209,6 +219,17 @@ module Sourced
                     data: { 'bind:projections' => true, 'on:change' => Diagram.refresh(helpers) })
               span(class: 'switch__track', aria: { hidden: 'true' })
               plain 'Reads'
+            end
+          end
+
+          def render_clients
+            return unless self.class.clients_switch?(@boundaries)
+
+            label(class: 'switch', title: 'Where commands come in from outside the reactors: a UI, an API or a script') do
+              input(type: 'checkbox', role: 'switch', checked: @clients,
+                    data: { 'bind:clients' => true, 'on:change' => Diagram.refresh(helpers) })
+              span(class: 'switch__track', aria: { hidden: 'true' })
+              plain 'Clients'
             end
           end
 

@@ -180,6 +180,13 @@ RSpec.describe Sourced::UI::Dashboard::App do
       expect(last_response.status).to eq(200)
       expect(last_response.body).to include('datastar-patch-elements', 'id="topology-map-next"', 'data-anchor="nope.*"',
                                             "history.replaceState(history.state, '', location.pathname + \"\")")
+      expect(last_response.body).to include('class="boundary-map__client"')
+    end
+
+    it 'leaves the clients out when switched off, and says so in the query' do
+      get '/topology', { datastar: { collapsed: [], projections: true, clients: false }.to_json }, 'HTTP_ACCEPT' => 'text/event-stream'
+      expect(last_response.body).not_to include('class="boundary-map__client"')
+      expect(last_response.body).to include("history.replaceState(history.state, '', location.pathname + \"?clients=false\")")
     end
   end
 
