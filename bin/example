@@ -47,7 +47,17 @@ fi
 
 bundle exec falcon serve -b "$url" -n 1 &
 server=$!
-trap 'kill $server 2>/dev/null || true' EXIT INT TERM
+# Falcon's worker is its child, and can outlive it: stop both.
+stop_server() {
+  local pids
+  pids="$(pgrep -P $server 2>/dev/null || true) $server"
+  kill $pids 2>/dev/null || true
+  wait $server 2>/dev/null || true
+  sleep 1
+  kill -9 $pids 2>/dev/null || true
+}
+trap stop_server EXIT
+trap 'exit 130' INT TERM
 
 echo "Waiting for $url..."
 for _ in $(seq 1 30); do
