@@ -317,18 +317,21 @@ RSpec.describe Sourced::UI::Components::BoundaryMap, 'with namespaces framed or 
     expect(map.call).to eq(map.call)
   end
 
-  it 'redrawn from where its boxes are, moves them little' do
-    before = map
-    boxes = before.instance_variable_get(:@boxes)
-    seed = boxes.transform_values { [it.x + described_class::BOX_W / 2.0, it.y + described_class::BOX_H / 2.0] }
+  it 'redrawn from where its boxes are drawn, lays them out the same, mirrored to keep to them' do
     view = boundaries.view(collapsed: [])
-    frames = boundaries.namespaces.keys.to_h { [it, { label: it, members: boundaries.namespaces.fetch(it).map(&:group_id) }] }
-    after = described_class.new(view, frames:, seed:).instance_variable_get(:@boxes)
-    # Normalised to the drawing's top left: compare the shapes, by how far
-    # each box is from the first.
-    rel = ->(set) { o = set.values.first; set.transform_values { [it.x - o.x, it.y - o.y] } }
-    moved = rel.(boxes).map { |id, (x, y)| bx, by = rel.(after).fetch(id); Math.hypot(bx - x, by - y) }
-    expect(moved.max).to be < Sourced::UI::StressLayout::UNIT / 2
+    frames = frames(boundaries.namespaces.keys)
+    boxes = map.instance_variable_get(:@boxes)
+    middle = ->(b) { [b.x + described_class::BOX_W / 2.0, b.y + described_class::BOX_H / 2.0] }
+    # Each box's middle against the drawing's middle.
+    shape = ->(set) { mid = set.values.map(&middle).transpose.map { it.sum / it.size }; set.transform_values { m = middle.(it); [m[0] - mid[0], m[1] - mid[1]] } }
+    drawn = shape.(boxes)
+    # Drawn mirrored across: redrawn, it's mirrored the same way.
+    flipped = boxes.transform_values { |b| [-middle.(b)[0], middle.(b)[1]] }
+    after = shape.(described_class.new(view, frames:, seed: flipped).instance_variable_get(:@boxes))
+    drawn.each { |id, (x, y)| expect(after.fetch(id)[0]).to be_within(1).of(-x); expect(after.fetch(id)[1]).to be_within(1).of(y) }
+    # Drawn as it is: the same.
+    same = shape.(described_class.new(view, frames:, seed: boxes.transform_values(&middle)).instance_variable_get(:@boxes))
+    drawn.each { |id, (x, y)| expect(same.fetch(id)).to match([be_within(1).of(x), be_within(1).of(y)]) }
   end
 
   it 'runs every line from its own box to the other, through the frames between' do

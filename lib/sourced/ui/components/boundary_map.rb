@@ -26,17 +26,20 @@ module Sourced
       #
       # Hovering a reactor dims every arrow but its own.
       #
-      # Laid out by StressLayout, with no direction to it: reactors that send
-      # each other messages end up near each other, the busiest among the
-      # ones they talk to. +frames+ draws the reactors of each namespace given
-      # (an expanded one, where the others are collapsed into a box each:
-      # Boundaries#view) in a hull of their own, clumped together. Arrows run
-      # straight between boxes; those between the same two bow apart.
+      # Laid out by StressLayout, with no direction to it, on two levels:
+      # +frames+ draws the reactors of each namespace given (an expanded one,
+      # where the others are collapsed into a box each: Boundaries#view) in a
+      # hull of their own, laid out together, and the namespaces (and the
+      # reactors in none) are laid out around each other, those that send
+      # each other messages near. Inside a namespace, the reactors linked
+      # outside it face the way their lines go; the rest keep out of it.
+      # Arrows run straight between boxes; those between the same two bow
+      # apart.
       #
       # +seed+ is where boxes are now, as drawn (a group_id => its middle):
-      # redrawn, they start there, so they move only as far as they must. A
-      # namespace's reactors start where its box was, and its box where they
-      # were.
+      # the same map lays out the same way whatever it is, but mirrored,
+      # across or down, to keep nearest it. A namespace's reactors count as
+      # where its box was, and its box as where they were.
       class BoundaryMap < Sidereal::Components::BaseComponent
         BOX_W = 184
         BOX_H = 50
@@ -191,9 +194,9 @@ module Sourced
           end
         end
 
-        # Where each box starts (StressLayout's seed): where it's drawn now,
-        # or, newly drawn, where its namespace's box was, or a namespace's box
-        # where its reactors were.
+        # Where each box is drawn now (StressLayout's seed, to mirror the map
+        # to): or, newly drawn, where its namespace's box was, or a
+        # namespace's box where its reactors were.
         def seeds
           return {} if @seed.empty?
 

@@ -5,44 +5,52 @@ require 'set'
 module Sourced
   module UI
     # A force-directed layout of boxes, with no direction to it: nodes that
-    # are linked end up near each other, and groups of nodes that are linked
-    # among themselves in clumps. By stress majorization (Gansner, Koren and
-    # North, "Graph Drawing by Stress Majorization", 2004; Graphviz's neato):
+    # are linked end up near each other, and groups of nodes in clumps of
+    # their own. By stress majorization (Gansner, Koren and North, "Graph
+    # Drawing by Stress Majorization", 2004; Graphviz's neato), on two levels,
+    # as for clustered graphs (Graphviz's fdp):
     #
-    # 1. Each pair of nodes has an ideal distance: how many links apart they
-    #    are (as if the links had no direction), times UNIT. Two nodes of the
-    #    same group are ideally closer, and two of different groups further
-    #    apart, so groups clump. A stub (a node hanging off one other, its
-    #    owner) is ideally STUB from its owner, and STUB further than it from
-    #    everything else: just beside it, on its far side from the rest.
-    # 2. Positions start where +seed+ has them (a drawing being redrawn, so
-    #    what's there stays put), or else from classical multidimensional
-    #    scaling of the ideal distances: the same every time.
-    # 3. Each node moves, in turn, to where its distances to all the others
-    #    are closest to ideal (weighted by 1 / ideal², so near ones count
-    #    most), until nothing moves much.
-    # 4. Boxes that overlap are pushed apart, the least way, keeping where
-    #    they are to each other.
-    # 5. Each group gets a hull: round-cornered, around its nodes and a
-    #    title strip above them. A node outside a group inside its hull is
-    #    pushed out, and hulls that overlap pushed apart, until none do.
+    # 1. Each group, and each node in none, is a unit; a stub (a node hanging
+    #    off one other, its owner, like a client sending it commands) goes
+    #    with its owner.
+    # 2. Each unit's nodes are laid out on their own: linked ones INNER
+    #    apart for each link between them (inside the unit), the rest close
+    #    by too, so a group is compact however its links run outside it.
+    # 3. The units are laid out as points: two linked ones just far enough
+    #    apart for their sizes and the lines between (LINK_GAP), one not
+    #    linked to another kept clear of it but drawn to it only weakly.
+    # 4. Each unit is laid out again, facing the units it's linked to: a
+    #    fixed anchor towards each, its nodes linked to that one drawn to
+    #    it, the others (and stubs) pushed to the far side, out of the way.
+    # 5. Each unit goes where step 3 put it, boxes that overlap are pushed
+    #    apart, and each group gets a hull: round-cornered, around its nodes
+    #    and a title strip over the topmost. A node outside a group inside
+    #    its hull is pushed out, and hulls that overlap apart, until none do.
     #
+    # 6. Given +seed+ (where the boxes are drawn now, being redrawn), it's
+    #    mirrored whichever way keeps them nearest that.
+    #
+    # Each step starts from classical multidimensional scaling of its ideal
+    # distances, so the same graph lays out the same way every time: only
+    # mirrored to keep to what's drawn.
     # Positions come out with the drawing's top left at 0, 0.
     class StressLayout
       Node = Data.define(:id, :w, :h)
       Placed = Data.define(:x, :y) # a box's top left
 
-      UNIT = 220.0          # ideal distance between linked boxes' middles
-      SAME_GROUP = 0.75     # ideal distances within a group, scaled
-      APART = 0.8           # and between two groups, UNITs more
+      UNIT = 220.0          # ideal distance between linked boxes' middles, at least
+      INNER = 0.75 * UNIT    # within a unit, for each link apart
+      APART = 1.2           # within a unit, INNERs apart for nodes not linked inside it
+      LINK_GAP = 110.0      # between linked units' edges, for the lines and their labels
       GAP = 22.0            # between boxes, at least
       HULL_GAP = 18.0       # between a hull and what's not in it
       ITERATIONS = 400
       SPREAD_X = 1.25       # boxes are wide: room across rather than down
       ROUNDS = 40           # of separating boxes and hulls
       STUB = 0.75 * UNIT    # a stub's ideal distance from its owner
-      UNLINKED = 2          # links apart, as far as stress goes, for nodes not linked at all
-      LOOSE = 0.05          # how hard those are drawn together, further than that
+      LOOSE = 0.05          # how hard units not linked are drawn together
+      SIDE_BY_SIDE = 0.9 * INNER # between the anchors of a unit's nodes linked to another
+      CLEARANCE = 95.0      # between a node's middle and the lines out of its unit it's not on
 
       attr_reader :boxes, :hulls, :titles, :width, :height
 
@@ -68,40 +76,239 @@ module Sourced
         @head = head
         @head_w = head_w
         @stubs = stubs.filter_map { |s, o| [@index[s], @index[o]] if @index.key?(s) && @index.key?(o) && !stubs.key?(o) }.to_h
-        edges = edges.reject { |a, b| stubs.key?(a) || stubs.key?(b) } + stubs.to_a
-        @links = edges.filter_map { |a, b| [@index[a], @index[b]] if @index.key?(a) && @index.key?(b) && a != b }.uniq
+        edges = edges.reject { |a, b| stubs.key?(a) || stubs.key?(b) }
+        @core_links = edges.filter_map { |a, b| [@index[a], @index[b]] if @index.key?(a) && @index.key?(b) && a != b }.uniq
+        @links = (@core_links + @stubs.to_a).uniq
         @boxes = {}
         @hulls = {}
         @titles = {}
         @width = @height = 0
         return if nodes.empty?
 
-        ideal_distances
-        # Laid out narrower across than it's drawn, then widened: boxes are
-        # wide. A seed (as drawn) is narrowed to match.
-        @x, @y = start(seed.transform_values { |(x, y)| [x.to_f / SPREAD_X, y.to_f] })
-        majorize
+        # Laid out narrower across than it's drawn, then widened: boxes are wide.
+        @seed = seed.filter_map { |id, (x, y)| [@index[id], [x.to_f, y.to_f]] if @index.key?(id) }.to_h
+        @x = Array.new(@ids.size, 0.0)
+        @y = Array.new(@ids.size, 0.0)
+        two_levels
         @x.map! { it * SPREAD_X }
         separate
+        align
         finish
       end
 
       private
 
-      # Links apart, by breadth first from each node; a node it doesn't
-      # reach, UNLINKED: near, not as far as the graph is wide, so what's
-      # linked to nothing sits by the rest (its group's, in a group).
-      def ideal_distances
-        n = @ids.size
-        near = Array.new(n) { [] }
-        # Stubs' distances are their owners' (#hang_stubs): not counted here.
-        @links.each do |a, b|
-          next if @stubs.key?(a) || @stubs.key?(b)
-
-          near[a] << b
-          near[b] << a
+      # Steps 1 to 4: each unit's nodes on their own, the units, each unit's
+      # nodes again facing the others, and the units again for their sizes.
+      def two_levels
+        units
+        inner = @units.to_h { |u, members| [u, inside(members, {})] }
+        radius = inner.transform_values { reach(it) }
+        centres = between(radius, nil)
+        inner = @units.to_h do |u, members|
+          [u, inside(members, anchors(u, centres, radius), inner[u], partners(u, centres, inner), radius.fetch(u))]
         end
-        hops = Array.new(n) do |i|
+        radius = inner.transform_values { reach(it) }
+        centres = between(radius, centres)
+        inner.each do |u, at|
+          cx, cy = centres.fetch(u)
+          at.each { |i, (x, y)| @x[i] = cx + x; @y[i] = cy + y }
+        end
+      end
+
+      # The units, in the order their first nodes come: unit => its nodes
+      # (stubs with their owners). @unit_of: node index => its unit.
+      def units
+        @unit_of = {}
+        @units = {}
+        owners = @stubs.group_by { |_, o| o }.transform_values { |list| list.map(&:first) }
+        @ids.each_index do |i|
+          next if @stubs.key?(i)
+
+          unit = @group_of.key?(@ids[i]) ? [:group, @group_of[@ids[i]]] : [:node, i]
+          (@units[unit] ||= []) << i
+          @unit_of[i] = unit
+        end
+        @units.each_value { |members| members.concat(members.flat_map { owners.fetch(it, []) }) }
+        @stubs.each { |s, o| @unit_of[s] = @unit_of[o] }
+      end
+
+      # How far a unit reaches from its middle, laid out as +at+: half its
+      # boxes' extent, and a hull's padding and title.
+      def reach(at)
+        xs = at.flat_map { |i, (x, _)| w = @size.fetch(@ids[i])[0] / SPREAD_X; [x - w / 2.0, x + w / 2.0] }
+        ys = at.flat_map { |i, (_, y)| h = @size.fetch(@ids[i])[1]; [y - h / 2.0, y + h / 2.0] }
+        grouped = at.keys.any? { @group_of.key?(@ids[it]) }
+        extra = grouped ? @pad * 2 + @head : 0
+        Math.hypot(xs.max - xs.min, ys.max - ys.min + extra) / 2.0 * 0.85
+      end
+
+      # Step 2 and 4: a unit's nodes, around 0, 0: as their links inside the
+      # unit have them, and drawn towards +anchors+ (fixed points, by the unit
+      # each is for) as they're linked to it. +from+ is where they were.
+      #
+      # +partners+ are [node, [x, y]]: where (around this unit's middle) the
+      # nodes it's linked to outside are, for the rest to keep clear of the
+      # lines to them, as far as +reach+ out.
+      def inside(members, anchors, from = nil, partners = [], reach = 0)
+        core = members.reject { @stubs.key?(it) }
+        n = core.size
+        local = core.each_with_index.to_h
+        near = Array.new(n) { [] }
+        @core_links.each do |a, b|
+          next unless local.key?(a) && local.key?(b)
+
+          near[local[a]] << local[b]
+          near[local[b]] << local[a]
+        end
+        hops = bfs(near)
+        d = Array.new(n) { |i| Array.new(n) { |j| i == j ? 0.0 : INNER * (hops[i][j] || APART) } }
+        ids = core.dup
+        # Stubs: their owners' distances, STUB more; STUB from their owners.
+        members.select { @stubs.key?(it) }.each do |s|
+          o = local.fetch(@stubs[s])
+          row = ids.each_index.map { |j| j < n ? (j == o ? STUB : d[o][j] + STUB) : d[o][local.fetch(@stubs[ids[j]])] + STUB * 2 }
+          d.each_with_index { |r, j| r << row[j] }
+          d << row + [0.0]
+          ids << s
+        end
+        loose = Array.new(ids.size) { Array.new(ids.size, false) }
+        fixed = []
+        # Anchors: for each unit linked to this one, a fixed point for each
+        # node linked to it, side by side along the edge facing it (in the
+        # order they were across it), so they line up rather than queue.
+        anchor_at = []
+        lines = [] # [node, its anchor]: the line it sends out, to keep clear
+        local_of = ->(m) { ids.index(m) }
+        anchors.each do |unit, (ux, uy, reach, gap)|
+          linked = core.select { |m| @core_links.any? { |a, b| (a == m && @unit_of[b] == unit) || (b == m && @unit_of[a] == unit) } }
+          px = -uy
+          py = ux
+          linked = linked.sort_by { |m| at = from&.dig(m) or next [0, m]; [at[0] * px + at[1] * py, m] }
+          rank = linked.each_with_index.to_h
+          linked.each_with_index do |target, k|
+            off = (k - (linked.size - 1) / 2.0) * SIDE_BY_SIDE
+            row = ids.map do |m|
+              owner = @stubs.fetch(m, m)
+              if m == target then gap
+              elsif rank.key?(m) then Math.hypot(gap, SIDE_BY_SIDE * (k - rank[m]))
+              elsif @stubs.key?(m) && rank.key?(owner) then Math.hypot(gap, SIDE_BY_SIDE * (k - rank[owner])) + STUB
+              else gap * 2 + INNER * APART
+              end
+            end
+            lax = ids.map { |m| !rank.key?(m) }
+            d.each_with_index { |r, j| r << row[j] }
+            d << row + [0.0]
+            loose.each_with_index { |r, j| r << lax[j] }
+            loose << lax + [false]
+            fixed << ids.size
+            lines << [local_of.(target), ids.size]
+            ids << [:anchor, unit, target]
+            anchor_at << [ux * reach + px * off, uy * reach + py * off]
+          end
+        end
+
+        x, y = place(ids, d, from || {}, fixed, anchor_at)
+        out = partners.filter_map { |m, at| [local_of.(m), at, reach * 1.3] if local_of.(m) }
+        clear = ids.each_index.to_h do |i|
+          [i, (lines + out).reject { |m, *| m == i || @stubs[ids[i]] == ids[m] }]
+        end
+        members_at = ids.each_index.reject { fixed.include?(it) }
+        solve(x, y, d, loose, fixed.to_set, clear)
+        cx = members_at.sum { x[it] } / members_at.size
+        cy = members_at.sum { y[it] } / members_at.size
+        members_at.to_h { [ids[it], [x[it] - cx, y[it] - cy]] }
+      end
+
+      # Where a unit's nodes start: where they were (+from+), or scaled;
+      # anchors where they're fixed.
+      def place(ids, d, from, fixed, anchor_at)
+        movable = ids.each_index.reject { fixed.include?(it) }
+        x = Array.new(ids.size)
+        y = Array.new(ids.size)
+        fixed.each_with_index { |k, a| x[k], y[k] = anchor_at[a] }
+        if from.any?
+          movable.each { |k| x[k], y[k] = from.fetch(ids[k]) }
+        else
+          sx, sy = scaled(movable.map { |i| movable.map { |j| d[i][j] } })
+          movable.each_with_index { |k, m| x[k] = sx[m]; y[k] = sy[m] }
+        end
+        [x, y]
+      end
+
+      # Step 3: the units, as points, from +from+ (their middles before), or
+      # scaled.
+      def between(radius, from)
+        list = @units.keys
+        n = list.size
+        return { list.first => [0.0, 0.0] } if n == 1
+
+        at = list.each_with_index.to_h
+        length = Array.new(n) { Array.new(n, Float::INFINITY) }
+        n.times { length[it][it] = 0.0 }
+        @core_links.each do |a, b|
+          u = at[@unit_of[a]]
+          v = at[@unit_of[b]]
+          next if u == v
+
+          length[u][v] = length[v][u] = [UNIT, radius[list[u]] + radius[list[v]] + LINK_GAP].max
+        end
+        # Floyd-Warshall: few units.
+        n.times { |k| n.times { |i| n.times { |j| length[i][j] = length[i][k] + length[k][j] if length[i][k] + length[k][j] < length[i][j] } } }
+        loose = Array.new(n) { |i| Array.new(n) { |j| i != j && length[i][j].infinite? } }
+        d = Array.new(n) do |i|
+          Array.new(n) { |j| length[i][j].infinite? ? [UNIT, radius[list[i]] + radius[list[j]] + GAP * 2].max : length[i][j] }
+        end
+
+        x = Array.new(n)
+        y = Array.new(n)
+        if from
+          list.each_with_index { |u, i| x[i], y[i] = from.fetch(u) }
+        else
+          sx, sy = scaled(d)
+          n.times { |i| x[i] = sx[i]; y[i] = sy[i] }
+        end
+        solve(x, y, d, loose, Set.new)
+        list.each_with_index.to_h { |u, i| [u, [x[i], y[i]]] }
+      end
+
+      # For each unit linked to +unit+: the way to it (a unit vector), how far
+      # out +unit+'s anchors for it go (just past its edge), and how far from
+      # them the nodes linked to it want to be.
+      def anchors(unit, centres, radius)
+        cx, cy = centres.fetch(unit)
+        r = radius.fetch(unit)
+        linked = @core_links.filter_map do |a, b|
+          if @unit_of[a] == unit && @unit_of[b] != unit then @unit_of[b]
+          elsif @unit_of[b] == unit && @unit_of[a] != unit then @unit_of[a]
+          end
+        end.uniq
+        linked.to_h do |other|
+          ox, oy = centres.fetch(other)
+          len = Math.hypot(ox - cx, oy - cy)
+          ux, uy = len < 1e-6 ? [0.0, -1.0] : [(ox - cx) / len, (oy - cy) / len]
+          [other, [ux, uy, r + LINK_GAP / 2.0, LINK_GAP / 2.0 + INNER / 2.0]]
+        end
+      end
+
+      # Each of +unit+'s nodes linked outside it, and where (around +unit+'s
+      # middle) each node it's linked to is, as +centres+ and +inner+ have them.
+      def partners(unit, centres, inner)
+        cx, cy = centres.fetch(unit)
+        @core_links.filter_map do |a, b|
+          mine, theirs = @unit_of[a] == unit ? [a, b] : [b, a]
+          next if @unit_of[mine] != unit || @unit_of[theirs] == unit
+
+          ox, oy = centres.fetch(@unit_of[theirs])
+          rx, ry = inner.fetch(@unit_of[theirs]).fetch(theirs)
+          [mine, [ox + rx - cx, oy + ry - cy]]
+        end.uniq
+      end
+
+      # Links apart, by breadth first, from each node to each (nil: never).
+      def bfs(near)
+        n = near.size
+        Array.new(n) do |i|
           seen = Array.new(n)
           seen[i] = 0
           queue = [i]
@@ -115,86 +322,17 @@ module Sourced
           end
           seen
         end
-        far = UNLINKED
-        # Pairs that aren't linked, nor in one group: kept at least their
-        # distance apart, but drawn together only weakly (LOOSE, #majorize),
-        # else a node with no links is pulled to the middle of everything.
-        @loose = Array.new(n) { |i| Array.new(n) { |j| i != j && hops[i][j].nil? && !(@group_of[@ids[i]] && @group_of[@ids[i]] == @group_of[@ids[j]]) } }
-        @d = Array.new(n) do |i|
-          Array.new(n) do |j|
-            next 0.0 if i == j
-
-            d = UNIT * (hops[i][j] || far)
-            gi = @group_of[@ids[i]]
-            gj = @group_of[@ids[j]]
-            if gi && gi == gj then d * SAME_GROUP
-            elsif gi && gj then d + UNIT * APART
-            else d
-            end
-          end
-        end
-        hang_stubs
       end
 
-      # A stub's distances: its owner's, and STUB more; STUB from its owner.
-      def hang_stubs
-        return if @stubs.empty?
-
-        base = ->(j) { @stubs.fetch(j, j) }
-        @stubs.each do |s, owner|
-          @ids.each_index do |j|
-            next if j == s
-
-            d = j == owner ? STUB : (base.(j) == owner ? 0 : @d[owner][base.(j)]) + STUB + (@stubs.key?(j) ? STUB : 0)
-            @d[s][j] = @d[j][s] = d
-            @loose[s][j] = @loose[j][s] = j != owner && base.(j) != owner && @loose[owner][base.(j)]
-          end
-        end
-      end
-
-      # Where each node starts: its seed, or, near the seeded ones it's
-      # linked to (else the seeded ones' middle), a little apart from
-      # others starting there; with no seeds at all, by scaling.
-      def start(seed)
-        seeded = @ids.each_index.select { seed.key?(@ids[it]) }
-        return scaled if seeded.empty?
-
-        x = Array.new(@ids.size)
-        y = Array.new(@ids.size)
-        seeded.each { |i| x[i], y[i] = seed.fetch(@ids[i]).map(&:to_f) }
-        mid = [seeded.sum { x[it] } / seeded.size, seeded.sum { y[it] } / seeded.size]
-        taken = Hash.new(0)
-        @ids.each_index do |i|
-          next if x[i]
-
-          near = @links.filter_map { |a, b| (a == i && x[b] && b) || (b == i && x[a] && a) }
-          cx, cy = near.empty? ? mid : [near.sum { x[it] } / near.size, near.sum { y[it] } / near.size]
-          k = taken[[cx.round, cy.round]] += 1
-          angle = k * 2.399963 # the golden angle: each next one round from the last
-          x[i] = cx + Math.cos(angle) * UNIT * 0.5
-          y[i] = cy + Math.sin(angle) * UNIT * 0.5
-        end
-        # Seeds that coincide (a group's nodes, all where it was collapsed)
-        # are set apart the same way.
-        seen = Hash.new(0)
-        seeded.each do |i|
-          k = seen[[x[i].round, y[i].round]] += 1
-          next if k == 1
-
-          x[i] += Math.cos(k * 2.399963) * UNIT * 0.4
-          y[i] += Math.sin(k * 2.399963) * UNIT * 0.4
-        end
-        [x, y]
-      end
-
-      # Classical multidimensional scaling: the top two eigenvectors of the
-      # double-centred squared distances, by power iteration from a fixed
-      # start, so the same graph lays out the same way every time.
-      def scaled
-        n = @ids.size
+      # Classical multidimensional scaling of distances +d+: the top two
+      # eigenvectors of the double-centred squared distances, by power
+      # iteration from a fixed start, so the same graph lays out the same way
+      # every time.
+      def scaled(d)
+        n = d.size
         return [[0.0], [0.0]] if n == 1
 
-        sq = @d.map { |row| row.map { it * it } }
+        sq = d.map { |row| row.map { it * it } }
         rows = sq.map { it.sum / n }
         all = rows.sum / n
         b = Array.new(n) { |i| Array.new(n) { |j| -0.5 * (sq[i][j] - rows[i] - rows[j] + all) } }
@@ -227,19 +365,28 @@ module Sourced
         [v, value]
       end
 
-      def majorize
-        n = @ids.size
+      # Each point not +fixed+ moves, in turn, to where its distances to the
+      # others are closest to +d+ (weighted by 1 / d², so near ones count
+      # most; a +loose+ pair further apart than that only weakly), until
+      # nothing moves much.
+      #
+      # +clear+ is, for each point, the lines (pairs of points) it keeps
+      # CLEARANCE from, wherever they are as it goes.
+      def solve(x, y, d, loose, fixed, clear = {})
+        n = x.size
         return if n < 2
 
         ITERATIONS.times do
           moved = 0.0
           n.times do |i|
+            next if fixed.include?(i)
+
             sx = sy = sw = 0.0
             n.times do |j|
               next if i == j
 
-              dx = @x[i] - @x[j]
-              dy = @y[i] - @y[j]
+              dx = x[i] - x[j]
+              dy = y[i] - y[j]
               dist = Math.hypot(dx, dy)
               if dist < 1e-6
                 # Coincident: apart, a fixed way.
@@ -247,23 +394,63 @@ module Sourced
                 dy = 0.5
                 dist = Math.hypot(dx, dy)
               end
-              d = @d[i][j]
-              w = 1.0 / (d * d)
-              w *= LOOSE if @loose[i][j] && dist >= d
-              sx += w * (@x[j] + d * dx / dist)
-              sy += w * (@y[j] + d * dy / dist)
+              dij = d[i][j]
+              w = 1.0 / (dij * dij)
+              w *= LOOSE if loose[i][j] && dist >= dij
+              sx += w * (x[j] + dij * dx / dist)
+              sy += w * (y[j] + dij * dy / dist)
               sw += w
+            end
+            clear.fetch(i, []).each do |a, b, limit|
+              # To a point, as far as +limit+ from the middle; or to a node.
+              bx, by = b.is_a?(Array) ? b : [x[b], y[b]]
+              if limit
+                len = Math.hypot(bx - x[a], by - y[a])
+                k = len > limit ? limit / len : 1.0
+                bx = x[a] + (bx - x[a]) * k
+                by = y[a] + (by - y[a]) * k
+              end
+              [0.2, 0.4, 0.6, 0.8].each do |t|
+                px = x[a] + (bx - x[a]) * t
+                py = y[a] + (by - y[a]) * t
+                dx = x[i] - px
+                dy = y[i] - py
+                dist = Math.hypot(dx, dy)
+                next if dist >= CLEARANCE || dist < 1e-6
+
+                w = 1.0 / (CLEARANCE * CLEARANCE)
+                sx += w * (px + CLEARANCE * dx / dist)
+                sy += w * (py + CLEARANCE * dy / dist)
+                sw += w
+              end
             end
             next if sw.zero?
 
             nx = sx / sw
             ny = sy / sw
-            moved += Math.hypot(nx - @x[i], ny - @y[i])
-            @x[i] = nx
-            @y[i] = ny
+            moved += Math.hypot(nx - x[i], ny - y[i])
+            x[i] = nx
+            y[i] = ny
           end
           break if moved < 0.05 * n
         end
+      end
+
+      # Step 6: mirrored, across and or down, whichever way puts the boxes
+      # nearest where +seed+ has them (as drawn now): the layout itself is
+      # the same every time, and only turns to keep to what's on the screen.
+      # Mirrored, not turned: boxes are wide, and keep their room across.
+      def align
+        seeded = @seed.keys
+        return if seeded.empty?
+
+        best = [[1, 1], [-1, 1], [1, -1], [-1, -1]].min_by do |fx, fy|
+          tx = seeded.sum { @seed[it][0] - fx * @x[it] } / seeded.size
+          ty = seeded.sum { @seed[it][1] - fy * @y[it] } / seeded.size
+          seeded.sum { (@seed[it][0] - fx * @x[it] - tx)**2 + (@seed[it][1] - fy * @y[it] - ty)**2 }
+        end
+        @x.map! { it * best[0] }
+        @y.map! { it * best[1] }
       end
 
       # Boxes apart, then hulls clear of what's not theirs and of each other,
