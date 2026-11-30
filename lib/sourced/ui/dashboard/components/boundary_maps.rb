@@ -3,6 +3,7 @@
 require 'json'
 require 'sourced/ui/components'
 require 'sourced/ui/dashboard/components/reactor_panel'
+require 'sourced/ui/dashboard/components/flows_page'
 
 module Sourced
   module UI
@@ -66,7 +67,8 @@ module Sourced
               div(**attrs) do
                 map = Sourced::UI::Components::BoundaryMap.new(
                   @boundaries.view(collapsed: @collapsed), href:, projections: @projections, title: 'Reactor boundaries',
-                  node_data: method(:node_data), frames:, frame_data: method(:collapse_data), seed: @seed, clients: @clients
+                  node_data: method(:node_data), frames:, frame_data: method(:collapse_data), seed: @seed, clients: @clients,
+                  client_href: ->(group_id) { helpers.url("/flows?reactor=#{Rack::Utils.escape(group_id)}") }
                 )
                 if map.empty?
                   p(class: 'muted topology__none') { 'Every reactor here is a read model: switch reads on to see them.' }
@@ -181,7 +183,7 @@ module Sourced
 
           def render_toolbar
             div(class: 'topology-full__bar') do
-              strong { 'Boundaries' }
+              render TopologyTabs.new(current: 'Map')
               span(class: 'muted topology-full__hint') { 'Drag to pan, scroll to zoom, double-click to fit. Click a box for its detail.' }
               div(class: 'chart-card__tools') do
                 render_namespaces

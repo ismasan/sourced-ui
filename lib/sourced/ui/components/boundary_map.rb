@@ -71,9 +71,12 @@ module Sourced
         # @param seed [Hash{String => Array}] group_id => [x, y], where its box's
         #   middle is drawn now (a client's id is CLIENT and its reactor's)
         # @param clients [Boolean] whether to draw where commands from outside come in
+        # @param client_href [#call, nil] a client's URL from its reactor's
+        #   group_id (or its collapsed namespace's key), or nil for none
         def initialize(boundaries, href: nil, projections: true, title: 'Reactor boundaries', node_data: nil,
-                       frames: {}, frame_data: nil, seed: {}, clients: false)
+                       frames: {}, frame_data: nil, seed: {}, clients: false, client_href: nil)
           @boundaries = boundaries
+          @client_href = client_href
           @seed = seed
           @href = href
           @node_data = node_data
@@ -305,16 +308,20 @@ module Sourced
         # lit and dimmed along with its line.
         def draw_client(s, id, reactor)
           box = @boxes.fetch(id)
-          s.g(class: 'boundary-map__client', data: { node: id, ends: "#{id} #{reactor.group_id}" }) do
-            s.title { "Commands sent to #{reactor.label} from outside its reactors: a UI, an API or a script" }
-            s.rect(x: box.x, y: box.y, width: CLIENT_W, height: CLIENT_H, rx: CLIENT_H / 2.0, class: 'boundary-map__box')
-            # A person: a head and shoulders.
-            cx = box.x + 18
-            cy = box.y + CLIENT_H / 2.0
-            s.circle(cx: f(cx), cy: f(cy - 4), r: 3.5, class: 'boundary-map__client-icon')
-            s.path(d: "M #{f cx - 6} #{f cy + 8} a 6 6 0 0 1 12 0", class: 'boundary-map__client-icon')
-            s.text(x: f(box.x + 30), y: f(cy + 4), class: 'boundary-map__client-name') { 'Client' }
+          url = @client_href&.call(reactor.group_id)
+          group = proc do
+            s.g(class: 'boundary-map__client', data: { node: id, ends: "#{id} #{reactor.group_id}" }) do
+              s.title { "Commands sent to #{reactor.label} from outside its reactors: a UI, an API or a script#{' (their flows)' if url}" }
+              s.rect(x: box.x, y: box.y, width: CLIENT_W, height: CLIENT_H, rx: CLIENT_H / 2.0, class: 'boundary-map__box')
+              # A person: a head and shoulders.
+              cx = box.x + 18
+              cy = box.y + CLIENT_H / 2.0
+              s.circle(cx: f(cx), cy: f(cy - 4), r: 3.5, class: 'boundary-map__client-icon')
+              s.path(d: "M #{f cx - 6} #{f cy + 8} a 6 6 0 0 1 12 0", class: 'boundary-map__client-icon')
+              s.text(x: f(box.x + 30), y: f(cy + 4), class: 'boundary-map__client-name') { 'Client' }
+            end
           end
+          url ? s.a(href: url, class: 'boundary-map__link') { group.call } : group.call
         end
 
         def tooltip(reactor)

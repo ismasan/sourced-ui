@@ -29,6 +29,7 @@ module Sourced
           def view_template
             Layout(title: 'Topology · Sourced') do
               if @boundaries.empty?
+                div(class: 'topology-full__bar') { render TopologyTabs.new(current: 'Map') }
                 div(id: 'container') do
                   div(class: 'reactor topology') do
                     section(class: 'panel') do

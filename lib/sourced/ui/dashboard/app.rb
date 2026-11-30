@@ -11,6 +11,7 @@ require 'sourced/ui/dashboard/components/system_page'
 require 'sourced/ui/dashboard/components/message_page'
 require 'sourced/ui/dashboard/components/events_tree'
 require 'sourced/ui/dashboard/components/topology_page'
+require 'sourced/ui/dashboard/components/flows_page'
 require 'sourced/ui/dashboard/components/topology_crossings'
 require 'sourced/ui/dashboard/components/boundary_maps'
 require 'sourced/ui/dashboard/components/message_name'
@@ -231,6 +232,51 @@ module Sourced
           end
         end
 
+        # The Flows view, no command picked. ?reactor= is a reactor's group_id,
+        # or a namespace's key (expenses.*), as a Client box on the map has
+        # it: its first command from outside is picked, and the list scrolled
+        # to it (the URL's fragment, which the page's script reads).
+        # The back button's fetch (?history=pop) gets the empty view patched in.
+        get '/flows' do
+          boundaries = Sourced::UI::Boundaries.build(Sourced.topology, Sourced.router.reactors)
+          unless (key = request.params['reactor'].to_s.strip).empty?
+            command = Components::FlowsPage.first_entry(boundaries, key)
+            fragment = "##{Rack::Utils.escape_path(key)}"
+            redirect "#{command ? Components::FlowsPage.url(self, command, reads: flows_reads) : url('/flows')}#{fragment}", status: 302
+          end
+          next render_flows(boundaries:) unless datastar.sse?
+
+          datastar.stream do |sse|
+            sse.patch_elements Components::FlowsPage::Main.new(boundaries:, graph: nil, command: nil)
+            sse.patch_signals(command: '')
+          end
+        end
+
+        # A command's flows: where it comes from and all that follows from it.
+        # Any command, listed or not. Fetched by a click (a Datastar request),
+        # they're patched in, and the URL pushed; ?history=pop is the back
+        # button's own fetch (nothing pushed), ?history=replace the Reads
+        # switch's (the URL's query set to match).
+        get '/flows/:command_type' do |command_type:|
+          boundaries = Sourced::UI::Boundaries.build(Sourced.topology, Sourced.router.reactors)
+          reads = flows_reads
+          graph = Sourced::UI::FlowGraph.for_command(Sourced.topology, command_type, reads:)
+          halt 404, 'Not found' unless graph
+          next render_flows(boundaries:, graph:, command: command_type, reads:) unless datastar.sse?
+
+          page_url = Components::FlowsPage.url(self, command_type, reads:)
+          datastar.stream do |sse|
+            sse.patch_elements Components::FlowsPage::Main.new(boundaries:, graph:, command: command_type)
+            sse.patch_signals(command: command_type)
+            sse.execute_script Components::FlowsPage::PATCHED
+            case request.params['history']
+            when 'pop' then nil
+            when 'replace' then sse.execute_script "history.replaceState(history.state, '', #{page_url.to_json})"
+            else sse.execute_script "location.pathname !== new URL(#{page_url.to_json}, location).pathname && history.pushState(null, '', #{page_url.to_json})"
+            end
+          end
+        end
+
         get '/reactors/:group_id' do |group_id:|
           render_reactor(group_id)
         end
@@ -367,6 +413,18 @@ module Sourced
           projections = { 'true' => true, 'false' => false }[request.params['reads']]
           clients = request.params['clients'] != 'false'
           component(Components::TopologyPage.new(boundaries:, panel:, collapsed:, projections:, clients:))
+        end
+
+        def render_flows(boundaries:, graph: nil, command: nil, reads: flows_reads)
+          component(Components::FlowsPage.new(boundaries:, graph:, command:, reads:))
+        end
+
+        # Reads shown in the Flows view: the switch's signal, asked by the
+        # page, else the query's ?reads.
+        def flows_reads
+          return datastar.signals['projections'] != false if datastar.sse?
+
+          request.params['reads'] != 'false'
         end
 
         # The query keeping the map's state: ?collapsed=a,b&reads=false&clients=false,

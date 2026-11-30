@@ -2531,3 +2531,104 @@ button.cmd:hover { text-decoration: none; border-color: var(--slate-400); }
 /* Arrowheads take their line's colour, lit or not. */
 .flow-diagram__arrow { fill: var(--slate-400); fill: context-stroke; }
 .chart-card__canvas--flow { overflow-x: auto; padding: 1rem; background: white; }
+
+/* The Topology section's views, Map and Flows, as tabs in each one's toolbar */
+.topology-tabs {
+  display: inline-flex;
+  gap: 1rem;
+  align-self: stretch;
+
+  a {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 0.1rem;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -0.6rem; /* down onto the bar's border */
+    padding-bottom: calc(0.6rem - 2px);
+    font-weight: 600;
+    color: var(--slate-500);
+    text-decoration: none;
+  }
+  a:hover { color: var(--slate-800); }
+  a[aria-current="page"] { color: var(--slate-900); border-bottom-color: var(--teal-600); }
+}
+
+/* The Flows view (/flows): the commands from outside down the left, and
+   the flows of the one picked beside them, to pan and zoom */
+.flows-list {
+  flex: none;
+  width: 260px;
+  box-sizing: border-box;
+  overflow: auto;
+  background: white;
+  border-right: 1px solid var(--slate-200);
+  padding: 0.75rem 0 2rem;
+  font-size: 13px;
+}
+.flows-list__none { padding: 0 1rem; }
+.flows-list__namespace { padding: 0.25rem 0 0.75rem; }
+.flows-list__namespace + .flows-list__namespace { border-top: 1px solid var(--slate-200); padding-top: 0.75rem; }
+.flows-list__label { margin: 0 1rem 0.35rem; font-size: 1rem; color: var(--slate-900); }
+.flows-list__reactor { padding: 0.25rem 0; }
+.flows-list__reactor-label {
+  margin: 0 1rem 0.15rem;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--slate-600);
+  overflow-wrap: anywhere;
+}
+.flows-list :is(.flows-list__namespace, .flows-list__reactor).is-target { animation: flows-target 1.6s ease-out; }
+@keyframes flows-target { from { background: var(--teal-50); } }
+.flows-list__commands { list-style: none; margin: 0; padding: 0; }
+.flows-list__command {
+  display: block;
+  padding: 0.2rem 1rem 0.2rem 1.5rem;
+  border-left: 3px solid transparent;
+  color: var(--em-command-ink, #1d4ed8);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.flows-list__command:hover { background: var(--slate-50); }
+.flows-list__command.is-selected {
+  background: var(--em-command-fill);
+  border-left-color: var(--em-command-stroke);
+  font-weight: 600;
+}
+.flows-view__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.flows-view__caption {
+  position: absolute;
+  top: 0.6rem;
+  left: 0.75rem;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  padding: 0.3rem 0.6rem;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--slate-200);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.flows-view__open { color: var(--teal-700); text-decoration: none; }
+.flows-view__none { padding: 2rem; }
+.flows-view__canvas .flow-diagram {
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.flows-view__canvas .flow-diagram.is-panning { cursor: grabbing; }
+/* Every reactor's steps alike here: none is the one the flows are about. */
+.flows-view__canvas .flow-diagram__node.is-external .flow-diagram__box { fill-opacity: 1; stroke-dasharray: none; }
+@media (max-width: 640px) {
+  .flows-view .topology-full__body { flex-direction: column; }
+  .flows-list { width: auto; max-height: 35vh; border-right: 0; border-bottom: 1px solid var(--slate-200); }
+}

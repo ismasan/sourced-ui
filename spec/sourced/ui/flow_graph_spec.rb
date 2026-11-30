@@ -230,4 +230,46 @@ RSpec.describe Sourced::UI::FlowGraph do
       expect(Sourced::UI::Components::FlowDiagram.new(graph).call).to include('flow-diagram__node')
     end
   end
+
+  describe '.for_command' do
+    def ids(graph) = graph.nodes.map(&:id)
+
+    it 'draws every way to the command, from where its flows start, and everything that follows from it' do
+      graph = described_class.for_command(topology, 'notify')
+
+      expect(graph.group_id).to eq('Notifier')
+      expect(graph.starts).to eq(%w[rename])
+      expect(graph.focus).to eq(%w[notify])
+      # Not Send: it feeds Lists' read model, but Notify isn't reacting to it.
+      expect(ids(graph)).to contain_exactly('rename', 'renamed', 'lists-rm', 'renamed-Lists-aut', 'notify', 'notified')
+    end
+
+    it 'follows an entry command to the end of each of its flows, read models included' do
+      graph = described_class.for_command(topology, 'rename')
+
+      expect(graph.starts).to eq(%w[rename])
+      expect(ids(graph)).to contain_exactly('rename', 'renamed', 'lists-rm', 'renamed-Lists-aut', 'notify', 'notified')
+      expect(ids(described_class.for_command(topology, 'send'))).to contain_exactly('send', 'sent', 'calendar-rm', 'lists-rm')
+    end
+
+    it 'leaves out the read models nothing reacts through, with reads off, but not one a reaction hangs off' do
+      expect(ids(described_class.for_command(topology, 'send', reads: false))).to contain_exactly('send', 'sent')
+      graph = described_class.for_command(topology, 'rename', reads: false)
+      expect(ids(graph)).to include('lists-rm', 'renamed-Lists-aut', 'notify')
+      expect(edges(graph)).to include(%w[renamed lists-rm], %w[lists-rm renamed-Lists-aut], %w[renamed-Lists-aut notify])
+    end
+
+    it 'starts at the command itself in a loop only reactions dispatch into' do
+      loop = [cmd('tick', 'T', %w[ticked]), evt('ticked', 'T'), aut('ticked-T-aut', 'T', %w[ticked], %w[tick])]
+      graph = described_class.for_command(loop, 'tick')
+
+      expect(graph.starts).to eq(%w[tick])
+      expect(ids(graph)).to contain_exactly('tick', 'ticked', 'ticked-T-aut')
+    end
+
+    it "is nil for what's no command" do
+      expect(described_class.for_command(topology, 'renamed')).to be_nil
+      expect(described_class.for_command(topology, 'nope')).to be_nil
+    end
+  end
 end

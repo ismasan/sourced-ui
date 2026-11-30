@@ -180,7 +180,7 @@ RSpec.describe Sourced::UI::Dashboard::App do
       expect(last_response.status).to eq(200)
       expect(last_response.body).to include('datastar-patch-elements', 'id="topology-map-next"', 'data-anchor="nope.*"',
                                             "history.replaceState(history.state, '', location.pathname + \"\")")
-      expect(last_response.body).to include('class="boundary-map__client"')
+      expect(last_response.body).to include('class="boundary-map__client"', 'href="http://example.org/flows?reactor=spec_light"')
     end
 
     it 'leaves the clients out when switched off, and says so in the query' do
@@ -213,6 +213,54 @@ RSpec.describe Sourced::UI::Dashboard::App do
 
     it "is 404 for a group that's no box on the map" do
       get '/topology/nope'
+      expect(last_response.status).to eq(404)
+    end
+  end
+
+  describe 'GET /flows' do
+    it 'lists the commands sent from outside, by namespace and reactor, with the Map and Flows tabs' do
+      get '/flows'
+      expect(last_response.status).to eq(200)
+      body = last_response.body
+      expect(body).to include('class="flows-list"', 'data-flows-anchor="spec_light"', 'href="http://example.org/flows/spec_light.toggle"',
+                              'class="topology-tabs__tab" aria-current="page">Flows<', 'Pick a command for its flows')
+      expect(body).not_to include('flow-diagram__node')
+    end
+
+    it "picks a reactor's first command from outside, for a Client box, and scrolls to it" do
+      get '/flows', reactor: SpecLight.group_id
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers['Location']).to eq('http://example.org/flows/spec_light.install#spec_light')
+    end
+
+    it 'patches the empty view in for the back button' do
+      get '/flows', { history: 'pop' }, 'HTTP_ACCEPT' => 'text/event-stream'
+      expect(last_response.body).to include('datastar-patch-elements', 'id="flows-main"', 'Pick a command')
+    end
+  end
+
+  describe 'GET /flows/:command_type' do
+    it "loads the page with the command's flows, the command picked" do
+      get '/flows/spec_light.toggle'
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include('class="flows-list__command is-selected"', 'class="flow-diagram flow-diagram--right"',
+                                            'aria-current="true"', 'data-message-type="spec_light.toggle"')
+    end
+
+    it 'patches them in when a click fetches them, and pushes the URL' do
+      get '/flows/spec_light.toggle', {}, 'HTTP_ACCEPT' => 'text/event-stream'
+      expect(last_response.body).to include('datastar-patch-elements', 'id="flows-main"', 'flow-diagram__node', "CustomEvent('flows-patched')",
+                                            "history.pushState(null, '', \"http://example.org/flows/spec_light.toggle\")")
+    end
+
+    it "keeps the Reads switch's state in the URL it sets" do
+      get '/flows/spec_light.toggle', { history: 'replace', datastar: { projections: false }.to_json },
+          'HTTP_ACCEPT' => 'text/event-stream'
+      expect(last_response.body).to include("history.replaceState(history.state, '', \"http://example.org/flows/spec_light.toggle?reads=false\")")
+    end
+
+    it "is 404 for what's no command" do
+      get '/flows/nope.nothing'
       expect(last_response.status).to eq(404)
     end
   end
@@ -601,13 +649,15 @@ RSpec.describe Sourced::UI::Dashboard::App do
   end
 
   describe 'navigation' do
-    def current_links = last_response.body.scan(%r{<a [^>]*aria-current="page"[^>]*>([^<]+)</a>}).flatten
+    # The nav's, not the Topology section's tabs.
+    def current_links = last_response.body.scan(%r{<a (?![^>]*topology-tabs__tab)[^>]*aria-current="page"[^>]*>([^<]+)</a>}).flatten
 
     {
       '/' => 'System',
       '/reactors/test_projector' => 'System',
       '/log' => 'Log',
       '/topology' => 'Topology',
+      '/flows' => 'Topology',
       '/offsets' => 'Offsets'
     }.each do |path, section|
       it "marks #{section} as the current page at #{path}" do

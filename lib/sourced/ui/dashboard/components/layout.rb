@@ -27,7 +27,7 @@ module Sourced
           SECTIONS = [
             ['System', '/', %w[/reactors]],
             ['Log', '/log', %w[/log /events]],
-            ['Topology', '/topology', %w[/topology]],
+            ['Topology', '/topology', %w[/topology /flows]],
             ['Offsets', '/offsets', %w[/offsets]]
           ].freeze
 
