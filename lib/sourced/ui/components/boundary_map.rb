@@ -349,15 +349,33 @@ module Sourced
           spot = @placed[link.id] or return
 
           lines = @labels.fetch(link.id)
-          x = spot[:anchor] == 'end' ? spot[:x] + spot[:w] : spot[:x]
-          s.text(class: "boundary-map__label boundary-map__label--#{link.kind}", 'text-anchor': spot[:anchor],
+          list = list?(lines)
+          # A list reads down its bullets, from the left whichever side it's on.
+          anchor = list ? 'start' : spot[:anchor]
+          x = anchor == 'end' ? spot[:x] + spot[:w] : spot[:x]
+          s.text(class: "boundary-map__label boundary-map__label--#{link.kind}", 'text-anchor': anchor,
                  data: { ends: "#{link.from} #{link.to}" }) do
             s.title { messages_title(link) }
             lines.each_with_index do |line, i|
-              s.tspan(x: f(x), y: f(spot[:y] + LINE_H - 3 + i * LINE_H)) { line }
+              y = f(spot[:y] + LINE_H - 3 + i * LINE_H)
+              if !list
+                s.tspan(x: f(x), y:) { line }
+              elsif more?(line)
+                s.tspan(x: f(x + BULLET_W), y:, class: 'boundary-map__more') { line }
+              else
+                s.tspan(x: f(x), y:, class: 'boundary-map__bullet', aria: { hidden: 'true' }) { '•' }
+                s.tspan(x: f(x + BULLET_W), y:) { line }
+              end
             end
           end
         end
+
+        BULLET_W = 8 # a listed message's bullet, and the space after it
+
+        # Two messages or more: drawn as a list, each bulleted.
+        def list?(lines) = lines.size > 1
+
+        def more?(line) = line.match?(/\A\+\d+ more\z/)
 
         LABEL_GAP = 5   # between a line and its label
         CLEARANCE = 3   # around labels and boxes, kept free of other labels
@@ -377,7 +395,7 @@ module Sourced
           labelled = @links.select { @labels.fetch(it.id).any? }
           labelled.sort_by { -@labels.fetch(it.id).size }.to_h do |link|
             lines = @labels.fetch(link.id)
-            w = lines.map(&:length).max * LABEL_CHAR_W
+            w = lines.map(&:length).max * LABEL_CHAR_W + (list?(lines) ? BULLET_W : 0)
             h = lines.size * LINE_H
             points = candidates(@paths.fetch(link.id))
             # Right beside the line first; then further out, still on its side.

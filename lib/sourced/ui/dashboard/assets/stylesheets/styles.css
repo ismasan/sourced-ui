@@ -2061,6 +2061,8 @@ dl.prop-table {
 .boundary-map__label--command { fill: #1e40af; }
 .boundary-map__label--event { fill: #9a3412; }
 .boundary-map__label--projection { fill: var(--slate-500); font-weight: 400; }
+.boundary-map__bullet { font-weight: 700; }
+.boundary-map__more { fill: var(--slate-500); font-weight: 400; }
 
 .em-key__item.bm-key--command::before { height: 0; border-radius: 0; border-width: 2px 0 0; border-color: #3b82f6; }
 .em-key__item.bm-key--event::before { height: 0; border-radius: 0; border-width: 2px 0 0; border-color: #f97316; }

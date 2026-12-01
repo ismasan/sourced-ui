@@ -126,6 +126,16 @@ RSpec.describe Sourced::UI::Components::BoundaryMap do
     expect(described_class.new(boundaries).call).not_to include('boundary-map__client')
   end
 
+  it 'lists an arrow\'s messages, two or more, each bulleted' do
+    html = described_class.new(boundaries, clients: true).call
+    label = Nokogiri::HTML(html).css('text.boundary-map__label').find { it['data-ends'].start_with?(described_class::CLIENT + SpecShop::Shipment.group_id) }
+    expect(label.css('tspan').map(&:text)).to eq(%w[• Ship • AddParcel])
+    expect(label['text-anchor']).to eq('start')
+    # One message: just its name.
+    single = Nokogiri::HTML(html).css('text.boundary-map__label').find { it.css('tspan').map(&:text) == ['PlaceOrder'] }
+    expect(single).not_to be_nil
+  end
+
   it 'draws a reactor linked to none, reads or not: only read models go with the reads' do
     reactors = SpecShop::REACTORS + [SpecLight]
     lonely = Sourced::UI::Boundaries.build(Sourced::Topology.build(reactors), reactors)
