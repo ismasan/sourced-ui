@@ -55,23 +55,30 @@ module Sourced
         new(topology.map(&:to_h), group_id, starts:, context:, focus:, lineage:)
       end
 
-      # One command's flows: every way it comes about, from the initiators
-      # whose flows reach it, and everything that follows from it, to the
-      # end. A command only reactions dispatch into, in a loop nothing starts,
-      # starts its own. Its reactor's is the graph's group_id, and it's the
-      # focus.
+      # One message's flows, a command's or an event's: every way it comes
+      # about, from the initiators whose flows reach it, and everything that
+      # follows from it, to the end. One only reactions lead to, in a loop
+      # nothing starts, starts its own. It's the focus, and the graph's
+      # group_id is the reactor handling it (a command) or appending it (an
+      # event: what a command, else a reaction, of the topology's produces).
       #
       # With +reads+ false, a read model nothing reacts through is left out:
       # one a reaction hangs off stays, for the flow to go on past it.
       # @param topology [Array<#to_h>] Sourced.topology's nodes
-      # @param id [String] the command's type
+      # @param id [String] the message's type
       # @param reads [Boolean] read models shown
-      # @return [FlowGraph, nil] nil if +id+ is no command in the topology
-      def self.for_command(topology, id, reads: true)
+      # @return [FlowGraph, nil] nil if +id+ is no command or event in the topology
+      def self.for_message(topology, id, reads: true)
         topology = topology.map(&:to_h)
-        command = topology.find { it[:id] == id && it[:type] == 'command' } or return
+        message = topology.find { it[:id] == id && (it[:type] in 'command' | 'event') } or return
 
-        new(topology, command[:group_id], starts: [id], focus: [id], lineage: [id], reads:, upstream: true)
+        group_id = message[:group_id]
+        if message[:type] == 'event'
+          appending = topology.select { Array(it[:produces]).include?(id) }
+          by = appending.find { it[:type] == 'command' } || appending.find { it[:type] == 'automation' }
+          group_id = by[:group_id] if by
+        end
+        new(topology, group_id, starts: [id], focus: [id], lineage: [id], reads:, upstream: true)
       end
 
       attr_reader :group_id, :nodes, :edges, :starts, :focus

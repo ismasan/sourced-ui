@@ -215,7 +215,9 @@ module Sourced
         # request), it's the panel, patched in, and this URL pushed onto the
         # browser's history, so the back button goes back to the box before.
         # ?history=pop is the back button's own fetch (boundary_map.js), the
-        # URL already the browser's: nothing pushed.
+        # URL already the browser's: nothing pushed. ?history=none is the
+        # Flows view's, opening the panel beside its flows: nothing pushed
+        # either, the URL being the flows'.
         get '/topology/:group_id' do |group_id:|
           reactors = Sourced.router.reactors
           boundaries = Sourced::UI::Boundaries.build(Sourced.topology, reactors)
@@ -225,7 +227,9 @@ module Sourced
           if datastar.sse?
             datastar.stream do |sse|
               sse.patch_elements panel
-              sse.execute_script Components::ReactorPanel.push_history(Components::ReactorPanel.url(self, group_id)) unless request.params['history'] == 'pop'
+              unless %w[pop none].include?(request.params['history'])
+                sse.execute_script Components::ReactorPanel.push_history(Components::ReactorPanel.url(self, group_id))
+              end
             end
           else
             render_topology(boundaries:, panel:)
@@ -247,27 +251,28 @@ module Sourced
           next render_flows(boundaries:) unless datastar.sse?
 
           datastar.stream do |sse|
-            sse.patch_elements Components::FlowsPage::Main.new(boundaries:, graph: nil, command: nil)
-            sse.patch_signals(command: '')
+            sse.patch_elements Components::FlowsPage::Main.new(boundaries:, graph: nil, message: nil)
+            sse.patch_signals(message: '', initiators: [])
           end
         end
 
-        # A command's flows: where it comes from and all that follows from it.
-        # Any command, listed or not. Fetched by a click (a Datastar request),
+        # A message's flows, a command's or an event's: where it comes from and
+        # all that follows from it. Any message, listed or not, or a box in
+        # another's flows. Fetched by a click (a Datastar request),
         # they're patched in, and the URL pushed; ?history=pop is the back
         # button's own fetch (nothing pushed), ?history=replace the Reads
         # switch's (the URL's query set to match).
-        get '/flows/:command_type' do |command_type:|
+        get '/flows/:message_type' do |message_type:|
           boundaries = Sourced::UI::Boundaries.build(Sourced.topology, Sourced.router.reactors)
           reads = flows_reads
-          graph = Sourced::UI::FlowGraph.for_command(Sourced.topology, command_type, reads:)
+          graph = Sourced::UI::FlowGraph.for_message(Sourced.topology, message_type, reads:)
           halt 404, 'Not found' unless graph
-          next render_flows(boundaries:, graph:, command: command_type, reads:) unless datastar.sse?
+          next render_flows(boundaries:, graph:, message: message_type, reads:) unless datastar.sse?
 
-          page_url = Components::FlowsPage.url(self, command_type, reads:)
+          page_url = Components::FlowsPage.url(self, message_type, reads:)
           datastar.stream do |sse|
-            sse.patch_elements Components::FlowsPage::Main.new(boundaries:, graph:, command: command_type)
-            sse.patch_signals(command: command_type)
+            sse.patch_elements Components::FlowsPage::Main.new(boundaries:, graph:, message: message_type)
+            sse.patch_signals(message: message_type, initiators: Components::FlowsPage.initiators(graph))
             sse.execute_script Components::FlowsPage::PATCHED
             case request.params['history']
             when 'pop' then nil
@@ -415,8 +420,8 @@ module Sourced
           component(Components::TopologyPage.new(boundaries:, panel:, collapsed:, projections:, clients:))
         end
 
-        def render_flows(boundaries:, graph: nil, command: nil, reads: flows_reads)
-          component(Components::FlowsPage.new(boundaries:, graph:, command:, reads:))
+        def render_flows(boundaries:, graph: nil, message: nil, reads: flows_reads)
+          component(Components::FlowsPage.new(boundaries:, graph:, message:, reads:))
         end
 
         # Reads shown in the Flows view: the switch's signal, asked by the

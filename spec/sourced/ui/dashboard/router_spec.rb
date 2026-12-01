@@ -145,14 +145,6 @@ RSpec.describe Sourced::UI::Dashboard::App do
   end
 
   describe 'GET /topology' do
-    it 'returns 200 with text/html' do
-      get '/topology'
-      expect(last_response.status).to eq(200)
-      expect(last_response.content_type).to include('text/html')
-    end
-  end
-
-  describe 'GET /topology' do
     # These reactors keep to their own: the page says so. (The map itself:
     # boundaries_spec.)
     it 'returns 200 with text/html' do
@@ -239,7 +231,7 @@ RSpec.describe Sourced::UI::Dashboard::App do
     end
   end
 
-  describe 'GET /flows/:command_type' do
+  describe 'GET /flows/:message_type' do
     it "loads the page with the command's flows, the command picked" do
       get '/flows/spec_light.toggle'
       expect(last_response.status).to eq(200)
@@ -259,7 +251,26 @@ RSpec.describe Sourced::UI::Dashboard::App do
       expect(last_response.body).to include("history.replaceState(history.state, '', \"http://example.org/flows/spec_light.toggle?reads=false\")")
     end
 
-    it "is 404 for what's no command" do
+    it "drills into another message's flows on a click on its box, an event's from what appends it" do
+      get '/flows/spec_light.toggle'
+      expect(last_response.body).to include('$message = &quot;spec_light.runtime.on&quot;, @get(&quot;http://example.org/flows/spec_light.runtime.on&quot;)')
+      # Not the one showing.
+      expect(last_response.body[/<g [^>]*aria-current="true"[^>]*>/]).not_to include('data-on:click')
+
+      get '/flows/spec_light.runtime.on'
+      expect(last_response.body).to include('appended by SpecLight', 'flow-diagram__node--command')
+    end
+
+    it 'picks in the list the command the flows start from, for any message in them' do
+      get '/flows/spec_light.runtime.on'
+      expect(last_response.body).to include('href="http://example.org/flows/spec_light.toggle" class="flows-list__command is-selected"')
+      expect(last_response.body).not_to include('href="http://example.org/flows/spec_light.install" class="flows-list__command is-selected"')
+
+      get '/flows/spec_light.runtime.on', {}, 'HTTP_ACCEPT' => 'text/event-stream'
+      expect(last_response.body).to include('"initiators":["spec_light.toggle"]')
+    end
+
+    it "is 404 for what's no message" do
       get '/flows/nope.nothing'
       expect(last_response.status).to eq(404)
     end

@@ -81,7 +81,7 @@ module Sourced
               div(class: 'reactor-panel__actions') do
                 a(href: page_href, class: 'reactor-panel__open') { 'Open page →' } if page_href
                 button(type: 'button', class: 'reactor-panel__close', aria: { label: 'Close' }, title: 'Close (Esc)',
-                       data: { 'on:click' => "$selected = ''; #{self.class.push_history(helpers.url('/topology'))}" }) { '×' }
+                       data: { 'on:click' => "$selected = ''; #{self.class.close_history(helpers.url('/topology'))}" }) { '×' }
               end
             end
           end
@@ -318,6 +318,13 @@ module Sourced
           # too (the close button's).
           def self.push_history(url)
             "location.pathname !== new URL(#{url.to_json}, location).pathname && history.pushState(null, '', #{url.to_json} + location.search)"
+          end
+
+          # JavaScript taking the map's URL back to +url+ (the map alone) as the
+          # panel closes, when it's at a box's (/topology/:group_id). Elsewhere,
+          # as in the Flows view, the URL isn't the panel's, so it's left be.
+          def self.close_history(url)
+            "location.pathname.startsWith(new URL(#{url.to_json} + '/', location).pathname) && #{push_history(url)}"
           end
 
           # ---- Helpers ----
