@@ -11,7 +11,8 @@ require 'sourced/ui/dashboard/components/system_page'
 require 'sourced/ui/dashboard/components/message_page'
 require 'sourced/ui/dashboard/components/events_tree'
 require 'sourced/ui/dashboard/components/topology_page'
-require 'sourced/ui/dashboard/components/topology_map_page'
+require 'sourced/ui/dashboard/components/flows_page'
+require 'sourced/ui/dashboard/components/topology_crossings'
 require 'sourced/ui/dashboard/components/boundary_maps'
 require 'sourced/ui/dashboard/components/message_name'
 require 'sourced/ui/dashboard/components/offsets_page'
@@ -35,7 +36,7 @@ module Sourced
       class Service < Sidereal::App
         session secret: ENV.fetch('SOURCED_DASHBOARD_SESSION_SECRET') { 'x' * 64 }
 
-        # Their scripts, which the layout links: the full screen map's pan
+        # Their scripts, which the layout links: the topology map's pan
         # and zoom, and placing the message schema dialog.
         component Components::BoundaryMaps
         component Components::MessageName
@@ -164,28 +165,6 @@ module Sourced
           component(Components::OffsetsPage.new(result:, groups:, selected_group: group_id))
         end
 
-        # The boundaries map filling the window. ?grouped=true starts by
-        # namespace; ?reads=true or false starts with reads shown or not.
-        get '/topology/map' do
-          reactors = Sourced.router.reactors
-          flag = ->(name) { { 'true' => true, 'false' => false }[request.params[name]] }
-          component(Components::TopologyMapPage.new(
-            boundaries: Sourced::UI::Boundaries.build(Sourced.topology, reactors),
-            grouped: flag.('grouped') || false,
-            projections: flag.('reads')
-          ))
-        end
-
-        # The full screen map's panel for a box clicked: a reactor's, or a
-        # namespace's (?id=expenses.*).
-        get '/topology/map/panel' do
-          reactors = Sourced.router.reactors
-          boundaries = Sourced::UI::Boundaries.build(Sourced.topology, reactors)
-          panel = Components::ReactorPanel.new(boundaries:, group_id: request.params['id'].to_s,
-                                               topology: Sourced.topology, reactors:)
-          datastar.stream { |sse| sse.patch_elements panel }
-        end
-
         # A message's payload schema, patched into MessageName's dialog.
         get '/messages/schema' do
           klass = Sourced::Message.registry[request.params['type'].to_s]
@@ -197,9 +176,103 @@ module Sourced
           datastar.stream { |sse| sse.patch_elements schema }
         end
 
+        # The boundaries map. Namespaces are collapsed except those in
+        # ?expanded=expenses,documents. ?reads=false hides reads;
+        # ?clients=false hides client boxes.
+        #
+        # A Datastar request (from the map's own controls) gets the map for
+        # the current signals, patched into the hidden staging element, and
+        # the URL's query is updated to match so a reload keeps the state.
         get '/topology' do
+          next render_topology unless datastar.sse?
+
+          signals = datastar.signals
+          boundaries = Sourced::UI::Boundaries.build(Sourced.topology, Sourced.router.reactors)
+          collapsed = Array(signals['collapsed']).map(&:to_s) & boundaries.namespaces.keys
+          projections = signals['projections'] != false
+          clients = signals['clients'] != false
+          seed = begin
+            JSON.parse(signals['positions'].to_s).select { |_, at| at.is_a?(Array) && at.size == 2 && at.all?(Numeric) }
+          rescue JSON::ParserError
+            {}
+          end
+          diagram = Components::BoundaryMaps::Diagram.new(boundaries:, collapsed:, projections:, clients:, staged: true,
+                                                          anchor: signals['anchor'].to_s, seed:)
+          query = topology_query(boundaries:, collapsed:, projections:, clients:)
+          datastar.stream do |sse|
+            sse.patch_elements diagram
+            # Clear it so it isn't sent with every later request.
+            sse.patch_signals(positions: '')
+            sse.execute_script "history.replaceState(history.state, '', location.pathname + #{query.to_json})"
+          end
+        end
+
+        # The map with a reactor (group_id) or namespace (expenses.*) selected
+        # and its panel open.
+        #
+        # A full load renders the whole page. A Datastar request (a box click)
+        # patches in the panel and pushes this URL onto history. Nothing is
+        # pushed for ?history=pop (boundary_map.js's popstate fetch) or
+        # ?history=none (the Flows view opening a panel on its own URL).
+        get '/topology/:group_id' do |group_id:|
           reactors = Sourced.router.reactors
-          component(Components::TopologyPage.new(boundaries: Sourced::UI::Boundaries.build(Sourced.topology, reactors)))
+          boundaries = Sourced::UI::Boundaries.build(Sourced.topology, reactors)
+          panel = Components::ReactorPanel.new(boundaries:, group_id:, topology: Sourced.topology, reactors:)
+          halt 404, 'Not found' unless panel.found?
+
+          if datastar.sse?
+            datastar.stream do |sse|
+              sse.patch_elements panel
+              unless %w[pop none].include?(request.params['history'])
+                sse.execute_script Components::ReactorPanel.push_history(Components::ReactorPanel.url(self, group_id))
+              end
+            end
+          else
+            render_topology(boundaries:, panel:)
+          end
+        end
+
+        # The Flows view with nothing picked. ?reactor=<group_id or ns.*> (a
+        # map Client box link) redirects to that reactor's first command, with
+        # the key as the URL fragment so the list scrolls to it. A Datastar
+        # request (?history=pop) gets the empty view patched in.
+        get '/flows' do
+          boundaries = Sourced::UI::Boundaries.build(Sourced.topology, Sourced.router.reactors)
+          unless (key = request.params['reactor'].to_s.strip).empty?
+            command = Components::FlowsPage.first_entry(boundaries, key)
+            fragment = "##{Rack::Utils.escape_path(key)}"
+            redirect "#{command ? Components::FlowsPage.url(self, command, reads: flows_reads) : url('/flows')}#{fragment}", status: 302
+          end
+          next render_flows(boundaries:) unless datastar.sse?
+
+          datastar.stream do |sse|
+            sse.patch_elements Components::FlowsPage::Main.new(boundaries:, graph: nil, message: nil)
+            sse.patch_signals(message: '', initiators: [])
+          end
+        end
+
+        # Flows for any command or event: where it comes from and what follows.
+        # A Datastar request patches them in and pushes the URL, except
+        # ?history=pop (back button, nothing pushed) and ?history=replace
+        # (Reads switch, URL replaced).
+        get '/flows/:message_type' do |message_type:|
+          boundaries = Sourced::UI::Boundaries.build(Sourced.topology, Sourced.router.reactors)
+          reads = flows_reads
+          graph = Sourced::UI::FlowGraph.for_message(Sourced.topology, message_type, reads:)
+          halt 404, 'Not found' unless graph
+          next render_flows(boundaries:, graph:, message: message_type, reads:) unless datastar.sse?
+
+          page_url = Components::FlowsPage.url(self, message_type, reads:)
+          datastar.stream do |sse|
+            sse.patch_elements Components::FlowsPage::Main.new(boundaries:, graph:, message: message_type)
+            sse.patch_signals(message: message_type, initiators: Components::FlowsPage.initiators(graph))
+            sse.execute_script Components::FlowsPage::PATCHED
+            case request.params['history']
+            when 'pop' then nil
+            when 'replace' then sse.execute_script "history.replaceState(history.state, '', #{page_url.to_json})"
+            else sse.execute_script "location.pathname !== new URL(#{page_url.to_json}, location).pathname && history.pushState(null, '', #{page_url.to_json})"
+            end
+          end
         end
 
         get '/reactors/:group_id' do |group_id:|
@@ -326,6 +399,41 @@ module Sourced
           status 204
         rescue Sourced::Store::InvalidConsumerGroupTransitionError => e
           halt 409, e.message
+        end
+
+        # The Topology page for the query (see GET /topology), with +panel+ open.
+        def render_topology(boundaries: Sourced::UI::Boundaries.build(Sourced.topology, Sourced.router.reactors),
+                            panel: nil)
+          expanded = request.params['expanded'].to_s.split(',').map { "#{it.strip}.*" }
+          collapsed = boundaries.namespaces.keys - expanded
+          projections = { 'true' => true, 'false' => false }[request.params['reads']]
+          clients = request.params['clients'] != 'false'
+          component(Components::TopologyPage.new(boundaries:, panel:, collapsed:, projections:, clients:))
+        end
+
+        def render_flows(boundaries:, graph: nil, message: nil, reads: flows_reads)
+          component(Components::FlowsPage.new(boundaries:, graph:, message:, reads:))
+        end
+
+        # Whether the Flows view shows reads: the signal on Datastar
+        # requests, else ?reads.
+        def flows_reads
+          return datastar.signals['projections'] != false if datastar.sse?
+
+          request.params['reads'] != 'false'
+        end
+
+        # The map's state as ?expanded=a,b&reads=false&clients=false, omitting
+        # defaults.
+        def topology_query(boundaries:, collapsed:, projections:, clients:)
+          params = []
+          expanded = boundaries.namespaces.keys - collapsed
+          params << "expanded=#{expanded.map { Rack::Utils.escape(it.delete_suffix('.*')) }.join(',')}" if expanded.any?
+          if Components::BoundaryMaps.reads_switch?(boundaries) && !projections
+            params << "reads=#{projections}"
+          end
+          params << 'clients=false' if !clients && Components::BoundaryMaps.clients_switch?(boundaries)
+          params.empty? ? '' : "?#{params.join('&')}"
         end
 
         # The group_ids of the reactors registered now. The store keeps the

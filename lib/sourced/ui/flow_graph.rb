@@ -55,9 +55,37 @@ module Sourced
         new(topology.map(&:to_h), group_id, starts:, context:, focus:, lineage:)
       end
 
+      # The flows through one command or event: every path to it from the
+      # initiators that reach it, and everything downstream of it. A message
+      # no initiator reaches (in a loop only reactions feed) is its own start.
+      # The message is the focus. group_id is the reactor that handles it
+      # (command) or appends it (event; a command's reactor is preferred
+      # over a reaction's).
+      #
+      # With +reads+ false, read models nothing reacts through are dropped.
+      # @param topology [Array<#to_h>] Sourced.topology's nodes
+      # @param id [String] message type
+      # @param reads [Boolean] include passive read models
+      # @return [FlowGraph, nil] nil unless +id+ is a command or event in the topology
+      def self.for_message(topology, id, reads: true)
+        topology = topology.map(&:to_h)
+        message = topology.find { it[:id] == id && (it[:type] in 'command' | 'event') } or return
+
+        group_id = message[:group_id]
+        if message[:type] == 'event'
+          appending = topology.select { Array(it[:produces]).include?(id) }
+          by = appending.find { it[:type] == 'command' } || appending.find { it[:type] == 'automation' }
+          group_id = by[:group_id] if by
+        end
+        new(topology, group_id, starts: [id], focus: [id], lineage: [id], reads:, upstream: true)
+      end
+
       attr_reader :group_id, :nodes, :edges, :starts, :focus
 
-      def initialize(topology, group_id, starts: nil, context: [], focus: nil, lineage: nil)
+      # +upstream+: start from the initiators that reach +starts+ instead
+      # (keeping any start nothing reaches).
+      # +reads+: false drops read models nothing reacts through.
+      def initialize(topology, group_id, starts: nil, context: [], focus: nil, lineage: nil, reads: true, upstream: false)
         @group_id = group_id
         @context = context.to_set
         @all = topology
@@ -67,11 +95,14 @@ module Sourced
         @produced = topology.flat_map { Array(it[:produces]) }.to_set
         @triggers = {}
 
-        @starts = starts ? first_of(starts.select { @by_id.key?(it) }.uniq) : roots
+        starts &&= starts.select { @by_id.key?(it) }.uniq
+        starts = initiators_of(starts) if starts && upstream
+        @starts = starts ? first_of(starts) : roots
         reached = reach(@starts)
         around = lineage || (starts ? [] : reached.select { step?(@by_id.fetch(it)) })
         around = around.select { reached.include?(it) }
         reached = lineage(reached, around) unless around.empty?
+        reached = reached.reject { unread?(it, reached) }.to_set unless reads
         # Cut down only once trimmed to the lineage, keeping what's nearest
         # what it's built around: the reactor's steps can't be what's cut.
         @truncated = reached.size > MAX_NODES
@@ -107,11 +138,6 @@ module Sourced
       # The initiators whose flows reach the reactor, then a command for each
       # loop of the reactor's they don't.
       def roots
-        initiators = @all.select do |node|
-          next false if @produced.include?(node[:id])
-
-          node[:type] == 'command' || (node[:type] == 'event' && @consumers[node[:id]].any?)
-        end
         steps = @all.filter_map { it[:id] if step?(it) }.to_set
         starts = initiators.select { |start| reach([start[:id]]).intersect?(steps) }.map { it[:id] }
         uncovered = steps - reach(starts)
@@ -126,6 +152,29 @@ module Sourced
           uncovered -= reached
         end
         starts
+      end
+
+      # Where flows start: commands nothing dispatches (sent from outside),
+      # and consumed events nothing appends.
+      def initiators
+        @initiators ||= @all.select do |node|
+          next false if @produced.include?(node[:id])
+
+          node[:type] == 'command' || (node[:type] == 'event' && @consumers[node[:id]].any?)
+        end
+      end
+
+      # The initiators that reach any of +ids+, plus any of +ids+ they don't
+      # reach (e.g. in an unstarted loop).
+      def initiators_of(ids)
+        reaching = initiators.map { it[:id] }.select { |start| reach([start]).intersect?(ids.to_set) }
+        reached = reach(reaching)
+        reaching + ids.reject { reached.include?(it) }
+      end
+
+      # Whether +id+ is a read model nothing in +reached+ reacts through.
+      def unread?(id, reached)
+        @by_id.dig(id, :type) == 'readmodel' && downstream(id).none? { reached.include?(it) }
       end
 
       # +starts+ but those another reaches (an entry action, reached from

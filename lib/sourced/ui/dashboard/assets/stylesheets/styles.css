@@ -2014,7 +2014,6 @@ dl.prop-table {
 
 /* Topology: the reactors, and the messages crossing between them */
 .topology__lead { max-width: 60rem; margin: 0.5rem 0 0; font-size: 14px; line-height: 1.5; }
-.topology .chart-card__canvas { padding: 1rem; }
 .topology__table td:first-child, .topology__table td:nth-child(3) { white-space: nowrap; }
 .topology__table a { color: var(--teal-700); text-decoration: none; font-weight: 500; }
 .topology__table a:hover { text-decoration: underline; }
@@ -2044,6 +2043,11 @@ dl.prop-table {
 .boundary-map__name { font-size: 12.5px; font-weight: 600; fill: var(--slate-800); }
 .boundary-map__link { cursor: pointer; }
 .boundary-map__node:hover .boundary-map__box { stroke: var(--teal-600); stroke-width: 2; }
+/* Client boxes (commands from outside), quieter than reactors. */
+.boundary-map__client { transition: opacity 0.12s; }
+.boundary-map__client .boundary-map__box { fill: var(--slate-50); stroke: var(--slate-400); stroke-dasharray: 3 2.5; filter: none; }
+.boundary-map__client-icon { fill: none; stroke: var(--slate-500); stroke-width: 1.4; }
+.boundary-map__client-name { font-size: 11px; font-weight: 600; fill: var(--slate-600); }
 
 .boundary-map__edge { fill: none; stroke-width: 1.5; transition: opacity 0.12s; }
 .boundary-map__edge--command { stroke: #3b82f6; }
@@ -2057,6 +2061,8 @@ dl.prop-table {
 .boundary-map__label--command { fill: #1e40af; }
 .boundary-map__label--event { fill: #9a3412; }
 .boundary-map__label--projection { fill: var(--slate-500); font-weight: 400; }
+.boundary-map__bullet { font-weight: 700; }
+.boundary-map__more { fill: var(--slate-500); font-weight: 400; }
 
 .em-key__item.bm-key--command::before { height: 0; border-radius: 0; border-width: 2px 0 0; border-color: #3b82f6; }
 .em-key__item.bm-key--event::before { height: 0; border-radius: 0; border-width: 2px 0 0; border-color: #f97316; }
@@ -2105,21 +2111,41 @@ a.reactor-pill:hover { border-color: var(--teal-600); border-left-color: var(--t
 .reactor-pill--projector { border-left-color: var(--em-readmodel-stroke); }
 .boundary-map__node--namespace .boundary-map__box { stroke: var(--slate-400); stroke-width: 1.5; }
 .boundary-map__node--namespace .boundary-map__stripe { fill: var(--slate-700); }
-
-/* The boundaries map filling the window (/topology/map), to pan and zoom */
-.chart-card__expand {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--teal-700);
-  text-decoration: none;
-  white-space: nowrap;
+/* Collapsed namespace: clickable, drawn as a stack of boxes. */
+.boundary-map__node--namespace { cursor: pointer; }
+.boundary-map__node--namespace .boundary-map__box { filter: drop-shadow(3px 3px 0 var(--slate-200)) drop-shadow(3px 3px 0 var(--slate-300)); }
+/* Expanded namespace: a frame around its reactors, with a collapse button. */
+.boundary-map__frame-box {
+  fill: rgba(241, 245, 249, 0.7);
+  stroke: var(--slate-300);
+  stroke-width: 1.2;
+  stroke-dasharray: 5 4;
+  stroke-linejoin: round;
 }
-.chart-card__expand:hover { text-decoration: underline; }
+.boundary-map__frame-title { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; fill: var(--slate-600); }
+.boundary-map__collapse {
+  cursor: pointer;
+  outline: none;
 
+  rect { fill: white; stroke: var(--slate-300); }
+  path { stroke: var(--slate-600); stroke-width: 1.6; stroke-linecap: round; }
+}
+.boundary-map__collapse:is(:hover, :focus-visible) {
+  rect { stroke: var(--teal-600); }
+  path { stroke: var(--teal-700); }
+}
+
+/* Topology map (/topology): fills the height the nav leaves; the page
+   doesn't scroll. */
+body:has(> .topology-full) {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
 .topology-full {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background-color: var(--slate-50);
@@ -2139,8 +2165,6 @@ a.reactor-pill:hover { border-color: var(--teal-600); border-left-color: var(--t
 
   strong { color: var(--slate-800); }
 }
-.topology-full__back { color: var(--teal-700); text-decoration: none; font-weight: 500; }
-.topology-full__back:hover { text-decoration: underline; }
 .topology-full__hint { font-size: 12px; }
 .topology-full__canvas {
   flex: 1;
@@ -2182,12 +2206,14 @@ a.reactor-pill:hover { border-color: var(--teal-600); border-left-color: var(--t
   }
   button:first-child { border-left: 0; }
   button:hover { background: var(--slate-50); color: var(--teal-700); }
+  button:disabled { background: white; color: var(--slate-400); cursor: default; }
 }
 
-/* The full screen map's panel: a picked box's detail, beside the map */
+/* The picked box's detail panel, beside the map */
 .topology-full__body {
   flex: 1;
   min-height: 0;
+  overflow: hidden; /* clips the panel sliding in */
   display: flex;
 }
 .topology-full__maps {
@@ -2198,9 +2224,22 @@ a.reactor-pill:hover { border-color: var(--teal-600); border-left-color: var(--t
 }
 .boundary-map__node.is-selected .boundary-map__box { stroke: var(--teal-600); stroke-width: 2.5; }
 
+/* Sized to its diagram, up to 70vw; inline-size containment stops the
+   rest of its content widening it, and a wider diagram is scaled down.
+   Slides in from the right when .is-open. display is transitioned so it
+   stays visible while sliding out. fit-content can't transition, so
+   boundary_map.js animates width changes. */
 .reactor-panel {
+  display: none;
+  transform: translateX(100%);
+  opacity: 0;
+  transition: transform 0.25s cubic-bezier(0.32, 0.72, 0, 1), width 0.25s cubic-bezier(0.32, 0.72, 0, 1),
+              opacity 0.2s ease, display 0.25s allow-discrete;
   flex: none;
-  width: min(560px, 45vw);
+  width: fit-content;
+  min-width: min(560px, 45vw);
+  max-width: 70vw;
+  box-sizing: border-box;
   overflow: auto;
   background: white;
   border-left: 1px solid var(--slate-200);
@@ -2208,6 +2247,35 @@ a.reactor-pill:hover { border-color: var(--teal-600); border-left-color: var(--t
   padding: 1rem 1.25rem 2rem;
   font-size: 13px;
 }
+.reactor-panel.is-open {
+  display: block;
+  transform: none;
+  opacity: 1;
+
+  @starting-style {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reactor-panel { transition: none; }
+}
+/* On phones the panel covers the map at full width until closed. */
+@media (max-width: 640px) {
+  .topology-full__body { position: relative; }
+  .reactor-panel {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    border-left: 0;
+    box-shadow: none;
+    padding: 0.75rem 1rem 2rem;
+  }
+}
+.reactor-panel > :not(.reactor-panel__chart) { contain: inline-size; }
 .reactor-panel__head {
   display: flex;
   flex-wrap: wrap;
@@ -2253,8 +2321,8 @@ a.reactor-pill:hover { border-color: var(--teal-600); border-left-color: var(--t
 }
 .reactor-panel__chart--plain { padding: 0; background: white; }
 /* Flows run down the column, as long as they are: the panel scrolls. */
-.reactor-panel__chart--flow { max-height: none; overflow-x: auto; overflow-y: visible; background: white; }
-.reactor-panel__chart--flow .flow-diagram { margin: 0 auto; }
+.reactor-panel__chart--flow { max-height: none; overflow: visible; background: white; }
+.reactor-panel__chart--flow .flow-diagram { margin: 0 auto; max-width: 100%; height: auto; }
 
 .reactor-panel__section {
   margin-top: 1rem;
@@ -2458,3 +2526,104 @@ button.cmd:hover { text-decoration: none; border-color: var(--slate-400); }
 /* Arrowheads take their line's colour, lit or not. */
 .flow-diagram__arrow { fill: var(--slate-400); fill: context-stroke; }
 .chart-card__canvas--flow { overflow-x: auto; padding: 1rem; background: white; }
+
+/* Map and Flows tabs in the Topology toolbars */
+.topology-tabs {
+  display: inline-flex;
+  gap: 1rem;
+  align-self: stretch;
+
+  a {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 0.1rem;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -0.6rem; /* down onto the bar's border */
+    padding-bottom: calc(0.6rem - 2px);
+    font-weight: 600;
+    color: var(--slate-500);
+    text-decoration: none;
+  }
+  a:hover { color: var(--slate-800); }
+  a[aria-current="page"] { color: var(--slate-900); border-bottom-color: var(--teal-600); }
+}
+
+/* Flows view (/flows): outside commands on the left, the picked one's
+   pannable flows beside them */
+.flows-list {
+  flex: none;
+  width: 260px;
+  box-sizing: border-box;
+  overflow: auto;
+  background: white;
+  border-right: 1px solid var(--slate-200);
+  padding: 0.75rem 0 2rem;
+  font-size: 13px;
+}
+.flows-list__none { padding: 0 1rem; }
+.flows-list__namespace { padding: 0.25rem 0 0.75rem; }
+.flows-list__namespace + .flows-list__namespace { border-top: 1px solid var(--slate-200); padding-top: 0.75rem; }
+.flows-list__label { margin: 0 1rem 0.35rem; font-size: 1rem; color: var(--slate-900); }
+.flows-list__reactor { padding: 0.25rem 0; }
+.flows-list__reactor-label {
+  margin: 0 1rem 0.15rem;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--slate-600);
+  overflow-wrap: anywhere;
+}
+.flows-list :is(.flows-list__namespace, .flows-list__reactor).is-target { animation: flows-target 1.6s ease-out; }
+@keyframes flows-target { from { background: var(--teal-50); } }
+.flows-list__commands { list-style: none; margin: 0; padding: 0; }
+.flows-list__command {
+  display: block;
+  padding: 0.2rem 1rem 0.2rem 1.5rem;
+  border-left: 3px solid transparent;
+  color: var(--em-command-ink, #1d4ed8);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.flows-list__command:hover { background: var(--slate-50); }
+.flows-list__command.is-selected {
+  background: var(--em-command-fill);
+  border-left-color: var(--em-command-stroke);
+  font-weight: 600;
+}
+.flows-view__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.flows-view__caption {
+  position: absolute;
+  top: 0.6rem;
+  left: 0.75rem;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  padding: 0.3rem 0.6rem;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--slate-200);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.flows-view__open { color: var(--teal-700); text-decoration: none; }
+.flows-view__none { padding: 2rem; }
+.flows-view__canvas .flow-diagram {
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.flows-view__canvas .flow-diagram.is-panning { cursor: grabbing; }
+/* No reactor is the focus here, so draw all steps alike. */
+.flows-view__canvas .flow-diagram__node.is-external .flow-diagram__box { fill-opacity: 1; stroke-dasharray: none; }
+@media (max-width: 640px) {
+  .flows-view .topology-full__body { flex-direction: column; }
+  .flows-list { width: auto; max-height: 35vh; border-right: 0; border-bottom: 1px solid var(--slate-200); }
+}

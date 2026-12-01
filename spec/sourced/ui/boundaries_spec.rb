@@ -108,6 +108,41 @@ RSpec.describe Sourced::UI::Components::BoundaryMap do
     expect(html).not_to include('boundary-map__edge--projection', 'SpecShop::Listings')
     expect(html.scan('class="boundary-map__node ').size).to eq(5)
   end
+
+  it 'draws, with clients, a client sending each reactor its commands from outside, just beside it' do
+    map = described_class.new(boundaries, clients: true)
+    html = map.call
+    client = "#{described_class::CLIENT}#{SpecShop::Orders.group_id}"
+    expect(html).to include(%(data-node="#{client}"), %(data-ends="#{client} #{SpecShop::Orders.group_id}"), '>PlaceOrder<')
+    expect(html).not_to include('· 1 from outside')
+    # One per reactor with commands from outside.
+    expect(html.scan('class="boundary-map__client"').size).to eq(boundaries.reactors.count { it.entries.any? })
+    boxes = map.instance_variable_get(:@boxes)
+    middle = ->(id) { boxes.fetch(id).then { [it.x, it.y] } }
+    far = ->(a, b) { Math.hypot(middle.(a)[0] - middle.(b)[0], middle.(a)[1] - middle.(b)[1]) }
+    others = boxes.keys - [client, SpecShop::Orders.group_id]
+    expect(far.(client, SpecShop::Orders.group_id)).to be < others.map { far.(client, it) }.min
+
+    expect(described_class.new(boundaries).call).not_to include('boundary-map__client')
+  end
+
+  it 'lists an arrow\'s messages, two or more, each bulleted' do
+    html = described_class.new(boundaries, clients: true).call
+    label = Nokogiri::HTML(html).css('text.boundary-map__label').find { it['data-ends'].start_with?(described_class::CLIENT + SpecShop::Shipment.group_id) }
+    expect(label.css('tspan').map(&:text)).to eq(%w[• Ship • AddParcel])
+    expect(label['text-anchor']).to eq('start')
+    # One message: just its name.
+    single = Nokogiri::HTML(html).css('text.boundary-map__label').find { it.css('tspan').map(&:text) == ['PlaceOrder'] }
+    expect(single).not_to be_nil
+  end
+
+  it 'draws a reactor linked to none, reads or not: only read models go with the reads' do
+    reactors = SpecShop::REACTORS + [SpecLight]
+    lonely = Sourced::UI::Boundaries.build(Sourced::Topology.build(reactors), reactors)
+    [true, false].each do |projections|
+      expect(described_class.new(lonely, projections:).call).to include(%(data-node="#{SpecLight.group_id}"))
+    end
+  end
 end
 
 RSpec.describe Sourced::UI::Components::BoundaryMap, 'drawn twice on a page' do
@@ -120,7 +155,7 @@ end
 
 require 'sourced/ui/dashboard'
 
-RSpec.describe Sourced::UI::Dashboard::Components::TopologyPage do
+RSpec.describe Sourced::UI::Dashboard::Components::TopologyCrossings do
   def render(reactors)
     context = Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology', '/topology'))
     described_class.new(boundaries: Sourced::UI::Boundaries.build(Sourced::Topology.build(reactors), reactors)).call(context:)
@@ -160,20 +195,13 @@ RSpec.describe Sourced::UI::Components::BoundaryMap, 'around a hub' do
 
   it 'places every label clear of the others and of the boxes' do
     placed = map.instance_variable_get(:@placed).values.map { rect(it) }
-    boxes = map.instance_variable_get(:@layout).boxes.values.map { [it.x, it.y, it.x + described_class::BOX_W, it.y + described_class::BOX_H] }
+    boxes = map.instance_variable_get(:@boxes).values.map { [it.x, it.y, it.x + described_class::BOX_W, it.y + described_class::BOX_H] }
 
     expect(placed.size).to eq(10)
     expect(placed.combination(2).count { |a, b| overlap?(a, b) }).to eq(0)
     expect(placed.product(boxes).count { |a, b| overlap?(a, b) }).to eq(0)
   end
 
-  it 'runs each line within the span of its ends, not out to a label and back' do
-    map.instance_variable_get(:@layout).routes.each_value do |route|
-      xs = route.points.map(&:first)
-      lo, hi = [xs.first, xs.last].minmax
-      expect(xs).to all(be_between(lo - 4, hi + 4))
-    end
-  end
 end
 
 RSpec.describe Sourced::UI::Boundaries::Grouped do
@@ -214,27 +242,233 @@ RSpec.describe Sourced::UI::Boundaries::Grouped do
   end
 end
 
-RSpec.describe Sourced::UI::Dashboard::Components::TopologyMapPage do
+RSpec.describe Sourced::UI::Components::BoundaryMap, 'with namespaces framed or collapsed' do
+  def node(type, id, group, **rest) = { type:, id:, name: "X::#{id}", group_id: group, group_label: group, produces: [], **rest }
+
+  # Two two-reactor namespaces linked both ways, read by audit and
+  # reacted to by c.only (a one-reactor namespace).
+  let(:boundaries) do
+    Sourced::UI::Boundaries.build([
+      node('command', 'a.start', 'a.one', produces: ['a.started']),
+      node('event', 'a.started', 'a.one'),
+      node('automation', 'two-aut', 'a.two', consumes: ['a.started'], produces: ['b.go']),
+      node('command', 'b.go', 'b.one', produces: ['b.gone']),
+      node('event', 'b.gone', 'b.one'),
+      node('automation', 'b2-aut', 'b.two', consumes: ['b.gone'], produces: ['a.start']),
+      node('readmodel', 'audit-rm', 'audit', consumes: ['a.started', 'b.gone']),
+      node('automation', 'c-aut', 'c.only', consumes: ['b.gone'])
+    ])
+  end
+
+  def frames(keys) = keys.to_h { [it, { label: it.delete_suffix('.*'), members: boundaries.namespaces.fetch(it).map(&:group_id) }] }
+
+  def map(collapsed: [])
+    view = boundaries.view(collapsed:)
+    described_class.new(view, frames: frames(boundaries.namespaces.keys - collapsed))
+  end
+
+  def ends(d)
+    nums = d.scan(/-?\d+(?:\.\d+)?/).map(&:to_f).each_slice(2).to_a
+    [nums.first, nums.last]
+  end
+
+  # Whether a point lies on the box's outline (top, bottom or a side).
+  def on_box?((x, y), box, w, h)
+    across = x.between?(box.x - 0.5, box.x + w + 0.5) && ((y - box.y).abs < 0.6 || (y - box.y - h).abs < 0.6)
+    down = y.between?(box.y - 0.5, box.y + h + 0.5) && ((x - box.x).abs < 0.6 || (x - box.x - w).abs < 0.6)
+    across || down
+  end
+
+  it 'collapses only namespaces of two or more reactors' do
+    expect(boundaries.namespaces.keys).to contain_exactly('a.*', 'b.*')
+  end
+
+  it 'groups only the namespaces collapsed, leaving the rest reactors' do
+    view = boundaries.view(collapsed: ['a.*'])
+    expect(view.reactors.map(&:group_id)).to contain_exactly('a.*', 'b.one', 'b.two', 'audit', 'c.only')
+    expect(view.links.map { [it.from, it.to] }).to include(['a.*', 'b.one'], ['b.two', 'a.*'], ['b.one', 'b.two'])
+  end
+
+  # Whether a point is inside a convex polygon.
+  def inside?((px, py), polygon)
+    signs = polygon.each_with_index.map do |(x1, y1), k|
+      x2, y2 = polygon[(k + 1) % polygon.size]
+      (x2 - x1) * (py - y1) - (y2 - y1) * (px - x1)
+    end
+    signs.all? { it >= -0.01 } || signs.all? { it <= 0.01 }
+  end
+
+  def corners(box) = [[box.x, box.y], [box.x + described_class::BOX_W, box.y], [box.x, box.y + described_class::BOX_H],
+                      [box.x + described_class::BOX_W, box.y + described_class::BOX_H]]
+
+  def apart?((ax1, ay1, ax2, ay2), (bx1, by1, bx2, by2)) = ax2 <= bx1 || bx2 <= ax1 || ay2 <= by1 || by2 <= ay1
+
+  it "hulls each expanded namespace's reactors, with no other box in it, no two hulls overlapping nor boxes" do
+    [[], ['a.*'], ['b.*']].each do |collapsed|
+      m = map(collapsed:)
+      boxes = m.instance_variable_get(:@boxes)
+      hulls = m.instance_variable_get(:@hulls)
+      expect(hulls.keys).to match_array(%w[a.* b.*] - collapsed)
+      hulls.each do |key, hull|
+        members = boundaries.namespaces.fetch(key).map(&:group_id)
+        members.each { |id| expect(corners(boxes.fetch(id))).to all(satisfy { inside?(it, hull) }), "#{collapsed}: #{id} out of #{key}" }
+        (boxes.keys - members).each do |id|
+          expect(corners(boxes.fetch(id)).none? { inside?(it, hull) }).to be(true), "#{collapsed}: #{id} inside #{key}"
+        end
+      end
+      hulls.values.combination(2).each { |g, h| expect(g.none? { inside?(it, h) } && h.none? { inside?(it, g) }).to be(true) }
+      rects = boxes.values.map { [it.x, it.y, it.x + described_class::BOX_W, it.y + described_class::BOX_H] }
+      expect(rects.combination(2).all? { |a, b| apart?(a, b) }).to be(true), "#{collapsed}: boxes overlap"
+    end
+  end
+
+  it 'lays the same map out the same way every time' do
+    expect(map.call).to eq(map.call)
+  end
+
+  it 'redrawn from where its boxes are drawn, lays them out the same, mirrored to keep to them' do
+    view = boundaries.view(collapsed: [])
+    frames = frames(boundaries.namespaces.keys)
+    boxes = map.instance_variable_get(:@boxes)
+    middle = ->(b) { [b.x + described_class::BOX_W / 2.0, b.y + described_class::BOX_H / 2.0] }
+    # Each box's middle relative to the drawing's middle.
+    shape = ->(set) { mid = set.values.map(&middle).transpose.map { it.sum / it.size }; set.transform_values { m = middle.(it); [m[0] - mid[0], m[1] - mid[1]] } }
+    drawn = shape.(boxes)
+    # Seeded mirrored across, it comes out mirrored too.
+    flipped = boxes.transform_values { |b| [-middle.(b)[0], middle.(b)[1]] }
+    after = shape.(described_class.new(view, frames:, seed: flipped).instance_variable_get(:@boxes))
+    drawn.each { |id, (x, y)| expect(after.fetch(id)[0]).to be_within(1).of(-x); expect(after.fetch(id)[1]).to be_within(1).of(y) }
+    # Seeded as drawn, it comes out unchanged.
+    same = shape.(described_class.new(view, frames:, seed: boxes.transform_values(&middle)).instance_variable_get(:@boxes))
+    drawn.each { |id, (x, y)| expect(same.fetch(id)).to match([be_within(1).of(x), be_within(1).of(y)]) }
+  end
+
+  it 'runs every line from its own box to the other, through the frames between' do
+    [[], ['a.*'], ['a.*', 'b.*']].each do |collapsed|
+      m = map(collapsed:)
+      boxes = m.instance_variable_get(:@boxes)
+      m.instance_variable_get(:@links).each do |link|
+        from, to = ends(m.instance_variable_get(:@paths).fetch(link.id))
+        expect(on_box?(from, boxes.fetch(link.from), described_class::BOX_W, described_class::BOX_H)).to be(true), "#{collapsed} #{link.from} -> #{link.to} starts at #{from}"
+        expect(on_box?(to, boxes.fetch(link.to), described_class::BOX_W, described_class::BOX_H)).to be(true), "#{collapsed} #{link.from} -> #{link.to} ends at #{to}"
+      end
+    end
+  end
+
+  it "draws a namespace collapsed only when it would be framed expanded, with reads or without" do
+    context = Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology', '/topology'))
+    diagram = Sourced::UI::Dashboard::Components::BoundaryMaps::Diagram
+    # q's reactors are linked only by reads.
+    reads_only = Sourced::UI::Boundaries.build([
+      node('command', 'p.do', 'p.one', produces: ['p.done']), node('event', 'p.done', 'p.one'),
+      node('automation', 'p-aut', 'p.two', consumes: ['p.done']),
+      node('readmodel', 'q1-rm', 'q.one', consumes: ['p.done']), node('readmodel', 'q2-rm', 'q.two', consumes: ['p.done'])
+    ])
+    [boundaries, reads_only].each do |b|
+      b.namespaces.each_key do |key|
+        [true, false].each do |projections|
+          collapsed = diagram.new(boundaries: b, collapsed: [key], projections:).call(context:).include?(%(data-node="#{key}"))
+          framed = diagram.new(boundaries: b, collapsed: [], projections:).call(context:).include?(%(data-frame="#{key}"))
+          expect(collapsed).to eq(framed), "#{key}, reads #{projections}: collapsed #{collapsed}, framed #{framed}"
+        end
+      end
+    end
+  end
+
+  it 'labels lines both ways between two boxes clear of each other and the boxes, bowed apart' do
+    # s starts both; m and k each send the other several messages.
+    pair = Sourced::UI::Boundaries.build([
+      node('command', 's.go', 's.one', produces: ['s.went']), node('event', 's.went', 's.one'),
+      node('command', 'm.draft', 'm.one', produces: ['m.drafted', 'm.redrafted', 'm.filed']),
+      node('event', 'm.drafted', 'm.one'), node('event', 'm.redrafted', 'm.one'), node('event', 'm.filed', 'm.one'),
+      node('command', 'k.start', 'k.one', produces: []),
+      node('automation', 's-aut', 's.one', consumes: ['s.went'], produces: ['m.draft', 'k.start']),
+      node('command', 'm.suggest', 'm.one', produces: []), node('command', 'm.fail', 'm.one', produces: []),
+      node('command', 'm.choose', 'm.one', produces: []),
+      node('automation', 'k-aut', 'k.one', consumes: ['m.drafted', 'm.redrafted', 'm.filed'], produces: ['m.suggest', 'm.fail', 'm.choose'])
+    ])
+    m = described_class.new(pair)
+    links = m.instance_variable_get(:@links).select { [it.from, it.to].sort == %w[k.one m.one] }
+    expect(links.size).to eq(2)
+    paths = links.map { m.instance_variable_get(:@paths).fetch(it.id) }
+    expect(paths.uniq.size).to eq(2)
+    spots = links.map { m.instance_variable_get(:@placed).fetch(it.id) }.map { [it[:x], it[:y], it[:x] + it[:w], it[:y] + it[:h]] }
+    boxes = m.instance_variable_get(:@boxes).values.map { [it.x, it.y, it.x + described_class::BOX_W, it.y + described_class::BOX_H] }
+    expect(apart?(*spots)).to be(true)
+    expect(spots.product(boxes).all? { |a, b| apart?(a, b) }).to be(true)
+  end
+
+  it 'draws a collapsed namespace, linked or not, and a frame with its collapse button' do
+    html = map(collapsed: ['a.*']).call
+    expect(html).to include('data-node="a.*"', 'data-frame="b.*"', 'boundary-map__collapse')
+    lonely = Sourced::UI::Boundaries.build([node('automation', 'x', 'q.one'), node('automation', 'y', 'q.two')])
+    expect(described_class.new(lonely.view(collapsed: ['q.*'])).call).to include('data-node="q.*"')
+  end
+end
+
+RSpec.describe Sourced::UI::Dashboard::Components::TopologyPage do
   let(:boundaries) { Sourced::UI::Boundaries.build(Sourced::Topology.build(SpecShop::REACTORS), SpecShop::REACTORS) }
 
   def render(**options)
-    context = Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology/map', '/topology/map'))
+    context = Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology', '/topology'))
     described_class.new(boundaries:, **options).call(context:)
   end
 
-  it 'fills the window with the map, to pan and zoom, and its controls' do
+  it 'fills the page below the nav with the map, to pan and zoom, and its controls' do
     html = render
-    expect(html).to include('class="topology-full"', 'data-pan-zoom',
-                            'data-zoom="fit"', 'data-fullscreen', 'href="/topology"')
-    # Reactors with reads and without; by namespace, all inside one.
-    expect(html.scan('class="topology-full__canvas"').size).to eq(3)
+    expect(html).to include('class="nav"', 'class="topology-full"', 'data-pan-zoom', 'data-zoom="fit"', 'id="reactor-panel"',
+                            'id="topology-map"', 'id="topology-map-next" hidden', 'Expand all', 'Collapse all')
+    expect(html).not_to include('data-fullscreen', 'Crossings', '/topology/map', 'By namespace')
+    # One map, with every namespace expanded and framed.
+    expect(html.scan('<svg class="boundary-map"').size).to eq(1)
+    expect(html).to include('data-frame="spec_shop.*"', 'data-node="spec_shop.checkout"')
   end
 
-  it 'starts with the switches as given' do
-    html = render(grouped: true, projections: false)
-    expect(html).to include('{&quot;projections&quot;:false,&quot;grouped&quot;:true,&quot;selected&quot;:&quot;&quot;}')
-    # The namespace view shows; the reactor maps start hidden.
-    expect(html).to match(/topology-full__canvas" style="display: none" data-show="!\$grouped && \$projections"/)
+  it 'starts with the namespaces and reads as given' do
+    html = render(collapsed: ['spec_shop.*'], projections: false)
+    expect(html).to include('{&quot;projections&quot;:false,&quot;clients&quot;:true,&quot;collapsed&quot;:[&quot;spec_shop.*&quot;],&quot;selected&quot;:&quot;&quot;',
+                            'data-node="spec_shop.*"')
+    expect(html).not_to include('data-frame=', 'data-node="spec_shop.checkout"')
+  end
+
+  it 'starts with reads shown, however many there are' do
+    # More read models: reads outnumber the other links.
+    boards = %w[SpecBoardA SpecBoardB SpecBoardC].map do |name|
+      stub_const(name, Class.new(Sourced::Projector::EventSourced) do
+        partition_by :order_id
+        evolve(SpecShop::OrderPlaced) { |*| nil }
+        evolve(SpecShop::PaymentCharged) { |*| nil }
+      end)
+    end
+    reactors = SpecShop::REACTORS + boards
+    reads = Sourced::UI::Boundaries.build(Sourced::Topology.build(reactors), reactors)
+    context = Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology', '/topology'))
+    html = described_class.new(boundaries: reads).call(context:)
+    expect(reads.links.count { it.kind == :projection }).to be > reads.links.count { it.kind != :projection }
+    expect(html).to include('{&quot;projections&quot;:true', 'class="switch"')
+  end
+
+  it "expands a collapsed namespace with a click on it, and collapses a frame with its button" do
+    collapsed = render(collapsed: ['spec_shop.*'])
+    refresh = '$positions = JSON.stringify(window.topologyPositions?.() ?? {}); $anchor = &quot;spec_shop.*&quot;; @get(&quot;/topology&quot;)'
+    expect(collapsed).to include("$collapsed = $collapsed.filter(key => key !== &quot;spec_shop.*&quot;); #{refresh}")
+    expect(render).to include("$collapsed = [...$collapsed, &quot;spec_shop.*&quot;]; #{refresh}")
+  end
+
+  it "starts with a box picked and its panel open, closing back to /topology" do
+    panel = Sourced::UI::Dashboard::Components::ReactorPanel.new(boundaries:, group_id: SpecShop::Checkout.group_id,
+                                                                 topology: Sourced::Topology.build(SpecShop::REACTORS),
+                                                                 reactors: SpecShop::REACTORS)
+    html = render(panel:)
+    expect(html).to include('&quot;selected&quot;:&quot;spec_shop.checkout&quot;', 'class="reactor-panel is-open"',
+                            'data-topology-url="/topology"', 'data-on:topology-navigate__window=',
+                            "history.pushState(null, '', &quot;/topology&quot; + location.search)")
+  end
+
+  it 'says so when nothing crosses' do
+    html = described_class.new(boundaries: Sourced::UI::Boundaries.build(Sourced::Topology.build([SpecLight]), [SpecLight]))
+                          .call(context: Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology', '/topology')))
+    expect(html).to include('No messages cross between the registered reactors')
   end
 end
 
@@ -245,20 +479,19 @@ RSpec.describe Sourced::UI::Dashboard::Components::BoundaryMaps do
     expect(File).to exist(script.path)
   end
 
-  it 'links the card to the full screen map, as its switches are set' do
+  it 'has a click on a box open its panel, rather than its page, and light it' do
     boundaries = Sourced::UI::Boundaries.build(Sourced::Topology.build(SpecShop::REACTORS), SpecShop::REACTORS)
     context = Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology', '/topology'))
     html = described_class.new(boundaries:).call(context:)
-    expect(html).to include('href="/topology/map?grouped=false&reads=true"',
-                            %(data-effect="el.href = '/topology/map?grouped=' + $grouped + '&reads=' + $projections"))
-    expect(html).not_to include('data-attr:href')
+    expect(html).to include('data-on:click__prevent="$selected = &quot;spec_shop.checkout&quot;; @get(&quot;/topology/spec_shop.checkout&quot;)',
+                            %(data-class:is-selected="$selected == &quot;spec_shop.checkout&quot;"), 'id="reactor-panel"')
   end
 end
 
 RSpec.describe Sourced::UI::Dashboard::Components::ReactorPanel do
   let(:topology) { Sourced::Topology.build(SpecShop::REACTORS) }
   let(:boundaries) { Sourced::UI::Boundaries.build(topology, SpecShop::REACTORS) }
-  let(:context) { Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology/map', '/topology/map')) }
+  let(:context) { Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology', '/topology')) }
 
   def render(group_id) = described_class.new(boundaries:, group_id:, topology:, reactors: SpecShop::REACTORS).call(context:)
 
@@ -269,7 +502,7 @@ RSpec.describe Sourced::UI::Dashboard::Components::ReactorPanel do
                             'Dispatches, by state (1 state)', '<code class="reactor-panel__group-name">shipping</code>',
                             '<dt>on AddParcel</dt>', 'starts SpecShop::Parcel',
                             'Its events are taken by 1 reactor', 'SpecShop::Parcel</span><span class="muted"> started, 1 event')
-    expect(html).not_to include('display: none')
+    expect(html).to include('class="reactor-panel is-open"')
   end
 
   it "groups a machine's entry, timer and exit dispatches under each state" do
@@ -292,32 +525,14 @@ RSpec.describe Sourced::UI::Dashboard::Components::ReactorPanel do
     expect(html).to include(%(data-message-type="#{SpecShop::ChargePayment.type}"), "showMessageSchema(el, 'side')")
   end
 
-  it "lists a namespace's reactors, each opening its own panel" do
-    html = render('spec_shop.*')
-    expect(html).to include('kind-badge--namespace', '6 reactors',
-                            %(data-on:click="$selected = &quot;spec_shop.orders&quot;; @get(&quot;/topology/map/panel?id=spec_shop.orders&quot;)"))
+  it "has no panel for a namespace: its box expands it" do
+    expect(described_class.new(boundaries:, group_id: 'spec_shop.*', topology:, reactors: SpecShop::REACTORS)).not_to be_found
   end
 
   it 'starts empty and hidden' do
     html = described_class.empty.call(context:)
-    expect(html).to include('id="reactor-panel"', 'display: none', %(data-show="$selected != ''"))
+    expect(html).to include('id="reactor-panel"', 'class="reactor-panel"', %(data-class:is-open="$selected != ''"))
     expect(html).not_to include('<h2>')
-  end
-end
-
-RSpec.describe Sourced::UI::Dashboard::Components::BoundaryMaps, 'full screen' do
-  let(:boundaries) { Sourced::UI::Boundaries.build(Sourced::Topology.build(SpecShop::REACTORS), SpecShop::REACTORS) }
-  let(:context) { Struct.new(:request) { def url(path) = path }.new(Struct.new(:env, :path, :path_info).new({}, '/topology/map', '/topology/map')) }
-
-  it 'has a click on a box open its panel, rather than its page, and light it' do
-    html = described_class.new(boundaries:, full: true).call(context:)
-    expect(html).to include('data-on:click__prevent="$selected = &quot;spec_shop.checkout&quot;; @get(',
-                            %(data-class:is-selected="$selected == &quot;spec_shop.checkout&quot;"), 'id="reactor-panel"')
-  end
-
-  it 'leaves the Topology card following links' do
-    html = described_class.new(boundaries:).call(context:)
-    expect(html).not_to include('click__prevent', 'reactor-panel')
   end
 end
 

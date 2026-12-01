@@ -145,25 +145,17 @@ RSpec.describe Sourced::UI::Dashboard::App do
   end
 
   describe 'GET /topology' do
-    it 'returns 200 with text/html' do
-      get '/topology'
-      expect(last_response.status).to eq(200)
-      expect(last_response.content_type).to include('text/html')
-    end
-  end
-
-  describe 'GET /topology/map' do
     # These reactors keep to their own: the page says so. (The map itself:
     # boundaries_spec.)
     it 'returns 200 with text/html' do
-      get '/topology/map', grouped: 'true', reads: 'false'
+      get '/topology', grouped: 'true', reads: 'false'
       expect(last_response.status).to eq(200)
       expect(last_response.content_type).to include('text/html')
       expect(last_response.body).to include('No messages cross between the registered reactors')
     end
 
     it 'links its pan and zoom script, which BoundaryMaps declares, and serves it' do
-      get '/topology/map'
+      get '/topology'
       src = last_response.body[%r{<script type="module" src="([^"]*/_assets/topology/boundary_map-\h+\.js)"}, 1]
       expect(src).not_to be_nil
 
@@ -173,11 +165,119 @@ RSpec.describe Sourced::UI::Dashboard::App do
     end
   end
 
-  describe 'GET /topology/map/panel' do
-    it "streams a reactor's panel in" do
-      get '/topology/map/panel', id: SpecLight.group_id
+  describe 'GET /topology, asked by the map' do
+    it 'patches the map as the signals have it into the hidden element, and keeps the state in the query' do
+      get '/topology', { datastar: { collapsed: ['nope.*', 'router_test_shop.*'], projections: true, anchor: 'nope.*' }.to_json },
+          'HTTP_ACCEPT' => 'text/event-stream'
       expect(last_response.status).to eq(200)
-      expect(last_response.body).to include('datastar-patch-elements', 'id="reactor-panel"', 'class="statechart"')
+      expect(last_response.body).to include('datastar-patch-elements', 'id="topology-map-next"', 'data-anchor="nope.*"',
+                                            "history.replaceState(history.state, '', location.pathname + \"\")")
+      expect(last_response.body).to include('class="boundary-map__client"', 'href="http://example.org/flows?reactor=spec_light"')
+    end
+
+    it 'keeps the namespaces expanded in the query, none when all are collapsed, as they start' do
+      get '/topology', { datastar: { collapsed: [], projections: true }.to_json }, 'HTTP_ACCEPT' => 'text/event-stream'
+      expect(last_response.body).to include("history.replaceState(history.state, '', location.pathname + \"?expanded=router_test_shop\")")
+    end
+
+    it 'leaves the clients out when switched off, and says so in the query' do
+      get '/topology', { datastar: { collapsed: ['router_test_shop.*'], projections: true, clients: false }.to_json }, 'HTTP_ACCEPT' => 'text/event-stream'
+      expect(last_response.body).not_to include('class="boundary-map__client"')
+      expect(last_response.body).to include("history.replaceState(history.state, '', location.pathname + \"?clients=false\")")
+    end
+  end
+
+  describe 'GET /topology/:group_id' do
+    it "loads the page with the reactor's box picked and its panel open" do
+      get "/topology/#{SpecLight.group_id}"
+      expect(last_response.status).to eq(200)
+      expect(last_response.content_type).to include('text/html')
+    end
+
+    it "streams a reactor's panel in when a click fetches it, and pushes its URL" do
+      get "/topology/#{SpecLight.group_id}", {}, 'HTTP_ACCEPT' => 'text/event-stream'
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include('datastar-patch-elements', 'id="reactor-panel"', 'class="statechart"',
+                                            "history.pushState(null, '', \"http://example.org/topology/#{SpecLight.group_id}\" + location.search)")
+    end
+
+    it "pushes nothing for the back button's fetch" do
+      get "/topology/#{SpecLight.group_id}", { history: 'pop' }, 'HTTP_ACCEPT' => 'text/event-stream'
+      expect(last_response.body).to include('id="reactor-panel"')
+      expect(last_response.body).not_to include('<script')
+      expect(last_response.body).to include('datastar-patch-elements')
+    end
+
+    it "is 404 for a group that's no box on the map" do
+      get '/topology/nope'
+      expect(last_response.status).to eq(404)
+    end
+  end
+
+  describe 'GET /flows' do
+    it 'lists the commands sent from outside, by namespace and reactor, with the Map and Flows tabs' do
+      get '/flows'
+      expect(last_response.status).to eq(200)
+      body = last_response.body
+      expect(body).to include('class="flows-list"', 'data-flows-anchor="spec_light"', 'href="http://example.org/flows/spec_light.toggle"',
+                              'class="topology-tabs__tab" aria-current="page">Flows<', 'Pick a command for its flows')
+      expect(body).not_to include('flow-diagram__node')
+    end
+
+    it "picks a reactor's first command from outside, for a Client box, and scrolls to it" do
+      get '/flows', reactor: SpecLight.group_id
+      expect(last_response.status).to eq(302)
+      expect(last_response.headers['Location']).to eq('http://example.org/flows/spec_light.install#spec_light')
+    end
+
+    it 'patches the empty view in for the back button' do
+      get '/flows', { history: 'pop' }, 'HTTP_ACCEPT' => 'text/event-stream'
+      expect(last_response.body).to include('datastar-patch-elements', 'id="flows-main"', 'Pick a command')
+    end
+  end
+
+  describe 'GET /flows/:message_type' do
+    it "loads the page with the command's flows, the command picked" do
+      get '/flows/spec_light.toggle'
+      expect(last_response.status).to eq(200)
+      expect(last_response.body).to include('class="flows-list__command is-selected"', 'class="flow-diagram flow-diagram--right"',
+                                            'aria-current="true"', 'data-message-type="spec_light.toggle"')
+    end
+
+    it 'patches them in when a click fetches them, and pushes the URL' do
+      get '/flows/spec_light.toggle', {}, 'HTTP_ACCEPT' => 'text/event-stream'
+      expect(last_response.body).to include('datastar-patch-elements', 'id="flows-main"', 'flow-diagram__node', "CustomEvent('flows-patched')",
+                                            "history.pushState(null, '', \"http://example.org/flows/spec_light.toggle\")")
+    end
+
+    it "keeps the Reads switch's state in the URL it sets" do
+      get '/flows/spec_light.toggle', { history: 'replace', datastar: { projections: false }.to_json },
+          'HTTP_ACCEPT' => 'text/event-stream'
+      expect(last_response.body).to include("history.replaceState(history.state, '', \"http://example.org/flows/spec_light.toggle?reads=false\")")
+    end
+
+    it "drills into another message's flows on a click on its box, an event's from what appends it" do
+      get '/flows/spec_light.toggle'
+      expect(last_response.body).to include('$message = &quot;spec_light.runtime.on&quot;, @get(&quot;http://example.org/flows/spec_light.runtime.on&quot;)')
+      # The box already showing isn't clickable.
+      expect(last_response.body[/<g [^>]*aria-current="true"[^>]*>/]).not_to include('data-on:click')
+
+      get '/flows/spec_light.runtime.on'
+      expect(last_response.body).to include('appended by SpecLight', 'flow-diagram__node--command')
+    end
+
+    it 'picks in the list the command the flows start from, for any message in them' do
+      get '/flows/spec_light.runtime.on'
+      expect(last_response.body).to include('href="http://example.org/flows/spec_light.toggle" class="flows-list__command is-selected"')
+      expect(last_response.body).not_to include('href="http://example.org/flows/spec_light.install" class="flows-list__command is-selected"')
+
+      get '/flows/spec_light.runtime.on', {}, 'HTTP_ACCEPT' => 'text/event-stream'
+      expect(last_response.body).to include('"initiators":["spec_light.toggle"]')
+    end
+
+    it "is 404 for what's no message" do
+      get '/flows/nope.nothing'
+      expect(last_response.status).to eq(404)
     end
   end
 
@@ -236,11 +336,6 @@ RSpec.describe Sourced::UI::Dashboard::App do
       get '/log/1/'
       expect(last_response.status).to eq(200)
       expect(last_response.content_type).to include('text/html')
-    end
-
-    it 'matches /topology/map/ the same as /topology/map' do
-      get '/topology/map/'
-      expect(last_response.status).to eq(200)
     end
 
     it 'matches /topology/ the same as /topology' do
@@ -570,14 +665,15 @@ RSpec.describe Sourced::UI::Dashboard::App do
   end
 
   describe 'navigation' do
-    def current_links = last_response.body.scan(%r{<a [^>]*aria-current="page"[^>]*>([^<]+)</a>}).flatten
+    # Main nav links only, not the Topology tabs.
+    def current_links = last_response.body.scan(%r{<a (?![^>]*topology-tabs__tab)[^>]*aria-current="page"[^>]*>([^<]+)</a>}).flatten
 
     {
       '/' => 'System',
       '/reactors/test_projector' => 'System',
       '/log' => 'Log',
       '/topology' => 'Topology',
-      '/topology/map' => 'Topology',
+      '/flows' => 'Topology',
       '/offsets' => 'Offsets'
     }.each do |path, section|
       it "marks #{section} as the current page at #{path}" do
