@@ -47,6 +47,21 @@ RSpec.describe Sourced::UI::StressLayout do
     expect(d.('stub', 'hub')).to be > d.('far1', 'hub')
   end
 
+  it "keeps a stub off its owner's lines, as if what they link to were reached through it" do
+    stubs = { 'sa' => 'a', 'sb' => 'b', 'sc' => 'c' }
+    edges = [%w[a b], %w[b c]]
+    layout = described_class.new(%w[a b c].map { node(it) } + stubs.keys.map { described_class::Node.new(id: it, w: 92, h: 30) }, edges, stubs:)
+    at = ->(id) { b = layout.boxes.fetch(id); stubs.key?(id) ? [b.x + 46, b.y + 15] : [b.x + 90, b.y + 25] }
+    off = lambda do |(px, py), (ax, ay), (bx, by)|
+      dx = bx - ax
+      dy = by - ay
+      t = (((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)).clamp(0, 1)
+      Math.hypot(px - ax - t * dx, py - ay - t * dy)
+    end
+    nearest = stubs.keys.flat_map { |s| edges.map { |a, b| off.(at.(s), at.(a), at.(b)) } }.min
+    expect(nearest).to be > 60
+  end
+
   it 'keeps a node linked to nothing near its group, however long the rest runs' do
     chain = (1..8).map { "c#{it}" }
     layout = described_class.new((chain + ['lone']).map { node(it) }, chain.each_cons(2).to_a, groups: { g: %w[c1 c2 lone] })

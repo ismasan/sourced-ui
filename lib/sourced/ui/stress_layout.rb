@@ -48,7 +48,9 @@ module Sourced
       SPREAD_X = 1.25       # boxes are wide: room across rather than down
       ROUNDS = 40           # of separating boxes and hulls
       STUB = 0.75 * UNIT    # a stub's ideal distance from its owner
-      LOOSE = 0.05          # how hard units not linked are drawn together
+      TUCK = 0.6 * UNIT     # clear enough for a stub of what's around its owner
+      TUCK_WAYS = 24        # ways round its owner a stub is tried
+      LOOSE = 0.05         # how hard units not linked are drawn together
       SIDE_BY_SIDE = 0.9 * INNER # between the anchors of a unit's nodes linked to another
       CLEARANCE = 95.0      # between a node's middle and the lines out of its unit it's not on
 
@@ -215,9 +217,61 @@ module Sourced
         end
         members_at = ids.each_index.reject { fixed.include?(it) }
         solve(x, y, d, loose, fixed.to_set, clear)
+        tuck_stubs(ids, x, y, fixed, lines + out)
         cx = members_at.sum { x[it] } / members_at.size
         cy = members_at.sum { y[it] } / members_at.size
         members_at.to_h { [ids[it], [x[it] - cx, y[it] - cy]] }
+      end
+
+      # Each stub STUB from its owner, the way round it furthest from the
+      # unit's other nodes and the lines between them and out of it (+lines+:
+      # [node, anchor] or [node, [x, y], limit]), as far as TUCK counts, and
+      # then the way nearest where it was. Stress alone can leave a stub
+      # out along a line from its owner (pushed on along it, never round), as
+      # if what the line links to were reached through the stub.
+      def tuck_stubs(ids, x, y, fixed, lines)
+        stubs = ids.each_index.select { @stubs.key?(ids[it]) }
+        return if stubs.empty?
+
+        inside = ids.each_index.reject { fixed.include?(it) }
+        segments = lines.map do |a, b, limit|
+          bx, by = b.is_a?(Array) ? b : [x[b], y[b]]
+          if limit
+            len = Math.hypot(bx - x[a], by - y[a])
+            k = len > limit ? limit / len : 1.0
+            bx = x[a] + (bx - x[a]) * k
+            by = y[a] + (by - y[a]) * k
+          end
+          [x[a], y[a], bx, by]
+        end
+        local = ids.each_with_index.to_h
+        @core_links.each do |a, b|
+          segments << [x[local[a]], y[local[a]], x[local[b]], y[local[b]]] if local.key?(a) && local.key?(b)
+        end
+        stubs.each do |s|
+          o = local.fetch(@stubs[ids[s]])
+          others = inside - [s, o]
+          was = Math.hypot(x[s] - x[o], y[s] - y[o])
+          ox, oy = was < 1e-6 ? [0.0, -1.0] : [(x[s] - x[o]) / was, (y[s] - y[o]) / was]
+          ways = TUCK_WAYS.times.map { |k| a = k * 2 * Math::PI / TUCK_WAYS; [Math.cos(a), Math.sin(a)] }
+          dx, dy = ways.max_by do |wx, wy|
+            px = x[o] + wx * STUB
+            py = y[o] + wy * STUB
+            near = (segments.map { off_segment(px, py, *it) } + others.map { Math.hypot(px - x[it], py - y[it]) }).min || TUCK
+            [[near, TUCK].min.round, wx * ox + wy * oy]
+          end
+          x[s] = x[o] + dx * STUB
+          y[s] = y[o] + dy * STUB
+        end
+      end
+
+      # How far +px+, +py+ is from the segment +ax+, +ay+ to +bx+, +by+.
+      def off_segment(px, py, ax, ay, bx, by)
+        dx = bx - ax
+        dy = by - ay
+        len = dx * dx + dy * dy
+        t = len < 1e-9 ? 0.0 : (((px - ax) * dx + (py - ay) * dy) / len).clamp(0.0, 1.0)
+        Math.hypot(px - ax - t * dx, py - ay - t * dy)
       end
 
       # Where a unit's nodes start: where they were (+from+), or scaled;
