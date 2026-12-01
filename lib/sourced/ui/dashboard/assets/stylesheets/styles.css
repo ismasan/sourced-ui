@@ -2636,7 +2636,7 @@ button.cmd:hover { text-decoration: none; border-color: var(--slate-400); }
 .run-view__title { margin: 0; font-size: 15px; }
 .run-view__main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .run-view__canvas .flow-diagram { width: 100%; height: 100%; }
-.run-view__canvas .flow-diagram__node.is-picked .flow-diagram__box { stroke-width: 3; filter: drop-shadow(0 0 4px rgba(15, 23, 42, 0.35)); }
+.run-view__canvas .flow-diagram__node.is-lit .flow-diagram__box { stroke-width: 3; filter: drop-shadow(0 0 4px rgba(15, 23, 42, 0.35)); }
 .run-view__data {
   flex: none;
   height: 230px;

@@ -364,6 +364,14 @@ RSpec.describe Sourced::UI::Dashboard::App do
       expect(body).to include('aria-current="page">Log<')
     end
 
+    it 'shows a window of a long run around the message asked for' do
+      stub_const('Sourced::UI::Dashboard::Components::RunPage::MAX_MESSAGES', 1)
+      appended = Sourced.store.read_correlation_batch(install.id).last
+      get "/runs/#{appended.id}"
+      expect(last_response.body).to include(%(&quot;picked&quot;:&quot;#{appended.id}&quot;), 'Messages 2–2 of 2.')
+      expect(last_response.body).not_to include(%(href="#message-#{install.id}"))
+    end
+
     it 'links from a message in the log' do
       get '/log/1'
       expect(last_response.body).to match(%r{href="http://example.org/runs/[^"]+"[^>]*>view run})

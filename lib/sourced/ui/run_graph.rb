@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'set'
 require 'sourced/ui/flow_graph'
 
 module Sourced
@@ -28,10 +29,11 @@ module Sourced
       #   a correlation's, in order
       # @param name [#call] a message type => its class name, if it has one
       # @param label [#call] a reactor's group_id => its label, if it has one
-      def initialize(messages, name: ->(_) {}, label: ->(_) {})
+      # @param start [Time, nil] when the run started, for offsets (the first message's, if nil)
+      def initialize(messages, name: ->(_) {}, label: ->(_) {}, start: nil)
         @name = name
         @label = label
-        @start = messages.first&.created_at
+        @start = start || messages.first&.created_at
         by_id = messages.to_h { [it.id, it] }
         caused = Hash.new { |h, k| h[k] = [] }
         top = []
@@ -39,7 +41,13 @@ module Sourced
           cause = by_id[m.causation_id] if m.causation_id && m.causation_id != m.id
           cause ? caused[cause.id] << m : top << m
         end
+        @placed = Set.new
         @roots = top.map { step(it, caused, nil) }
+        # Messages in a causation loop are reached from no root: the first of
+        # each loop starts one.
+        while (missed = messages.find { !@placed.include?(it.id) })
+          @roots << step(missed, caused, nil)
+        end
         @nodes = []
         @edges = []
         @roots.each { add(it, nil) }
@@ -58,16 +66,20 @@ module Sourced
 
       def self.command?(message) = message.is_a?(Sourced::Command)
 
-      # How long after the run started it came: +0ms, +1.2s, +3m 4s.
+      # How long after the run started it came: +0ms, +1.2s, +3m 4s, +2h 5m.
+      # Rounded before splitting into units; never negative (clocks can disagree).
       # @return [String, nil]
       def offset(message)
         return unless @start && message.created_at
 
-        secs = message.created_at - @start
-        if secs < 1 then "+#{(secs * 1000).round}ms"
-        elsif secs < 60 then "+#{secs.round(1)}s"
-        elsif secs < 3600 then "+#{(secs / 60).floor}m #{(secs % 60).round}s"
-        else "+#{(secs / 3600).floor}h #{((secs % 3600) / 60).round}m"
+        ms = [((message.created_at - @start) * 1000).round, 0].max
+        tenths = (ms / 100.0).round
+        secs = (ms / 1000.0).round
+        mins = (ms / 60_000.0).round
+        if ms < 1000 then "+#{ms}ms"
+        elsif tenths < 600 then "+#{tenths / 10.0}s"
+        elsif secs < 3600 then "+#{secs / 60}m #{secs % 60}s"
+        else "+#{mins / 60}h #{mins % 60}m"
         end
       end
 
@@ -75,17 +87,23 @@ module Sourced
 
       # +message+'s step, and those under it: a command's messages directly
       # (its handler appended them); an event's under a reaction, by reactor.
+      # Each message once, however its causation loops. What an event caused
+      # with no producer (appended by hand, not by a reaction) hangs off it directly.
       def step(message, caused, group_id)
+        @placed << message.id
         group_id = handler(message) || group_id
-        children = caused[message.id]
+        children = caused[message.id].reject { @placed.include?(it.id) }
+        children.each { @placed << it.id }
         under =
           if self.class.command?(message)
             children.map { step(it, caused, group_id) }
           else
-            children.group_by { producer(it) }.map do |producer, dispatched|
-              Step.new(id: self.class.reaction_id(message.id, producer), message: nil, group_id: producer,
-                       children: dispatched.map { step(it, caused, producer) })
-            end
+            direct, dispatched = children.partition { producer(it).nil? }
+            direct.map { step(it, caused, group_id) } +
+              dispatched.group_by { producer(it) }.map do |producer, list|
+                Step.new(id: self.class.reaction_id(message.id, producer), message: nil, group_id: producer,
+                         children: list.map { step(it, caused, producer) })
+              end
           end
         Step.new(id: message.id, message:, group_id:, children: under)
       end

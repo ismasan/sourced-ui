@@ -30,11 +30,14 @@ module Sourced
           def initialize(boundaries:, messages:, picked:)
             @boundaries = boundaries
             @all = messages
-            @messages = messages.first(MAX_MESSAGES)
+            # Past MAX_MESSAGES, a window of them around the one picked.
+            at = messages.index { it.id == picked } || 0
+            @from = (at - MAX_MESSAGES / 2).clamp(0, [messages.size - MAX_MESSAGES, 0].max)
+            @messages = messages[@from, MAX_MESSAGES]
+            @start = messages.first&.created_at
             @graph = RunGraph.new(@messages, name: ->(type) { boundaries.name_of(type) },
-                                             label: ->(group_id) { boundaries.reactor(group_id)&.label })
+                                             label: ->(group_id) { boundaries.reactor(group_id)&.label }, start: @start)
             @picked = @messages.find { it.id == picked } || @messages.first
-            @start = @messages.first&.created_at
           end
 
           def view_template
@@ -90,7 +93,7 @@ module Sourced
                 @graph.roots.each { render_step(it) }
               end
               if @all.size > @messages.size
-                p(class: 'muted run-list__cut') { "The first #{@messages.size} of #{@all.size} messages." }
+                p(class: 'muted run-list__cut') { "Messages #{@from + 1}–#{@from + @messages.size} of #{@all.size}." }
               end
             end
           end
@@ -144,8 +147,11 @@ module Sourced
             id = node.id.to_json
             pick = node.kind == :automation ? "$pickedNode = #{id}" : "$picked = #{id}; $pickedNode = #{id}"
             pick += "; document.querySelector(#{"[data-step-row=#{id}]".to_json})?.scrollIntoView({ block: 'nearest' })"
+            # is-lit shows a box hovered (else picked); is-picked, picked only,
+            # pans it into view (boundary_map.js).
             { 'step' => node.id,
-              'class:is-picked' => "($hoveredNode || $pickedNode) === #{id}",
+              'class:is-lit' => "($hoveredNode || $pickedNode) === #{id}",
+              'class:is-picked' => "$pickedNode === #{id}",
               'on:click' => pick,
               'on:keydown' => "(evt.key === 'Enter' || evt.key === ' ') && (evt.preventDefault(), #{pick})" }
           end
