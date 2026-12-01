@@ -167,7 +167,7 @@ RSpec.describe Sourced::UI::Dashboard::App do
 
   describe 'GET /topology, asked by the map' do
     it 'patches the map as the signals have it into the hidden element, and keeps the state in the query' do
-      get '/topology', { datastar: { collapsed: ['nope.*'], projections: true, anchor: 'nope.*' }.to_json },
+      get '/topology', { datastar: { collapsed: ['nope.*', 'router_test_shop.*'], projections: true, anchor: 'nope.*' }.to_json },
           'HTTP_ACCEPT' => 'text/event-stream'
       expect(last_response.status).to eq(200)
       expect(last_response.body).to include('datastar-patch-elements', 'id="topology-map-next"', 'data-anchor="nope.*"',
@@ -175,8 +175,13 @@ RSpec.describe Sourced::UI::Dashboard::App do
       expect(last_response.body).to include('class="boundary-map__client"', 'href="http://example.org/flows?reactor=spec_light"')
     end
 
+    it 'keeps the namespaces expanded in the query, none when all are collapsed, as they start' do
+      get '/topology', { datastar: { collapsed: [], projections: true }.to_json }, 'HTTP_ACCEPT' => 'text/event-stream'
+      expect(last_response.body).to include("history.replaceState(history.state, '', location.pathname + \"?expanded=router_test_shop\")")
+    end
+
     it 'leaves the clients out when switched off, and says so in the query' do
-      get '/topology', { datastar: { collapsed: [], projections: true, clients: false }.to_json }, 'HTTP_ACCEPT' => 'text/event-stream'
+      get '/topology', { datastar: { collapsed: ['router_test_shop.*'], projections: true, clients: false }.to_json }, 'HTTP_ACCEPT' => 'text/event-stream'
       expect(last_response.body).not_to include('class="boundary-map__client"')
       expect(last_response.body).to include("history.replaceState(history.state, '', location.pathname + \"?clients=false\")")
     end

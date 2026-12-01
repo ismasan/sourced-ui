@@ -176,8 +176,8 @@ module Sourced
           datastar.stream { |sse| sse.patch_elements schema }
         end
 
-        # The boundaries map at full width. ?collapsed=expenses,documents
-        # starts with those namespaces collapsed; ?reads=false with reads
+        # The boundaries map at full width, every namespace collapsed but
+        # those ?expanded=expenses,documents has; ?reads=false with reads
         # hidden, and ?clients=false with no clients drawn.
         #
         # Asked by the map itself (a Datastar request, as a namespace is
@@ -411,10 +411,11 @@ module Sourced
         # The group_ids of the reactors registered now. The store keeps the
         # offsets of any it has had, those whose classes have gone too.
         # The Topology page, with +panel+ open if given, as the query has it
-        # (?collapsed, ?reads: see GET /topology).
+        # (?expanded, ?reads: see GET /topology).
         def render_topology(boundaries: Sourced::UI::Boundaries.build(Sourced.topology, Sourced.router.reactors),
                             panel: nil)
-          collapsed = request.params['collapsed'].to_s.split(',').map { "#{it.strip}.*" }
+          expanded = request.params['expanded'].to_s.split(',').map { "#{it.strip}.*" }
+          collapsed = boundaries.namespaces.keys - expanded
           projections = { 'true' => true, 'false' => false }[request.params['reads']]
           clients = request.params['clients'] != 'false'
           component(Components::TopologyPage.new(boundaries:, panel:, collapsed:, projections:, clients:))
@@ -432,11 +433,12 @@ module Sourced
           request.params['reads'] != 'false'
         end
 
-        # The query keeping the map's state: ?collapsed=a,b&reads=false&clients=false,
-        # each left out when it's the default.
+        # The query keeping the map's state: ?expanded=a,b&reads=false&clients=false,
+        # each left out when it's the default (every namespace collapsed).
         def topology_query(boundaries:, collapsed:, projections:, clients:)
           params = []
-          params << "collapsed=#{collapsed.map { Rack::Utils.escape(it.delete_suffix('.*')) }.join(',')}" if collapsed.any?
+          expanded = boundaries.namespaces.keys - collapsed
+          params << "expanded=#{expanded.map { Rack::Utils.escape(it.delete_suffix('.*')) }.join(',')}" if expanded.any?
           if Components::BoundaryMaps.reads_switch?(boundaries) && !projections
             params << "reads=#{projections}"
           end
