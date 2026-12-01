@@ -259,7 +259,7 @@ RSpec.describe Sourced::UI::Dashboard::App do
     it "drills into another message's flows on a click on its box, an event's from what appends it" do
       get '/flows/spec_light.toggle'
       expect(last_response.body).to include('$message = &quot;spec_light.runtime.on&quot;, @get(&quot;http://example.org/flows/spec_light.runtime.on&quot;)')
-      # Not the one showing.
+      # The box already showing isn't clickable.
       expect(last_response.body[/<g [^>]*aria-current="true"[^>]*>/]).not_to include('data-on:click')
 
       get '/flows/spec_light.runtime.on'
@@ -665,7 +665,7 @@ RSpec.describe Sourced::UI::Dashboard::App do
   end
 
   describe 'navigation' do
-    # The nav's, not the Topology section's tabs.
+    # Main nav links only, not the Topology tabs.
     def current_links = last_response.body.scan(%r{<a (?![^>]*topology-tabs__tab)[^>]*aria-current="page"[^>]*>([^<]+)</a>}).flatten
 
     {

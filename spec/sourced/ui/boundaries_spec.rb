@@ -115,7 +115,7 @@ RSpec.describe Sourced::UI::Components::BoundaryMap do
     client = "#{described_class::CLIENT}#{SpecShop::Orders.group_id}"
     expect(html).to include(%(data-node="#{client}"), %(data-ends="#{client} #{SpecShop::Orders.group_id}"), '>PlaceOrder<')
     expect(html).not_to include('· 1 from outside')
-    # One for each reactor taking commands from outside, none for the rest.
+    # One per reactor with commands from outside.
     expect(html.scan('class="boundary-map__client"').size).to eq(boundaries.reactors.count { it.entries.any? })
     boxes = map.instance_variable_get(:@boxes)
     middle = ->(id) { boxes.fetch(id).then { [it.x, it.y] } }
@@ -245,8 +245,8 @@ end
 RSpec.describe Sourced::UI::Components::BoundaryMap, 'with namespaces framed or collapsed' do
   def node(type, id, group, **rest) = { type:, id:, name: "X::#{id}", group_id: group, group_label: group, produces: [], **rest }
 
-  # Two namespaces of two reactors each, linked inside and across both ways,
-  # read by audit (on its own) and reacted to by c.only (a namespace of one).
+  # Two two-reactor namespaces linked both ways, read by audit and
+  # reacted to by c.only (a one-reactor namespace).
   let(:boundaries) do
     Sourced::UI::Boundaries.build([
       node('command', 'a.start', 'a.one', produces: ['a.started']),
@@ -272,8 +272,7 @@ RSpec.describe Sourced::UI::Components::BoundaryMap, 'with namespaces framed or 
     [nums.first, nums.last]
   end
 
-  # On the box's outline: its top or bottom, or a side (a line drawn
-  # straight across, between boxes side by side).
+  # Whether a point lies on the box's outline (top, bottom or a side).
   def on_box?((x, y), box, w, h)
     across = x.between?(box.x - 0.5, box.x + w + 0.5) && ((y - box.y).abs < 0.6 || (y - box.y - h).abs < 0.6)
     down = y.between?(box.y - 0.5, box.y + h + 0.5) && ((x - box.x).abs < 0.6 || (x - box.x - w).abs < 0.6)
@@ -290,7 +289,7 @@ RSpec.describe Sourced::UI::Components::BoundaryMap, 'with namespaces framed or 
     expect(view.links.map { [it.from, it.to] }).to include(['a.*', 'b.one'], ['b.two', 'a.*'], ['b.one', 'b.two'])
   end
 
-  # A point inside a convex polygon (on the inner side of every edge).
+  # Whether a point is inside a convex polygon.
   def inside?((px, py), polygon)
     signs = polygon.each_with_index.map do |(x1, y1), k|
       x2, y2 = polygon[(k + 1) % polygon.size]
@@ -332,14 +331,14 @@ RSpec.describe Sourced::UI::Components::BoundaryMap, 'with namespaces framed or 
     frames = frames(boundaries.namespaces.keys)
     boxes = map.instance_variable_get(:@boxes)
     middle = ->(b) { [b.x + described_class::BOX_W / 2.0, b.y + described_class::BOX_H / 2.0] }
-    # Each box's middle against the drawing's middle.
+    # Each box's middle relative to the drawing's middle.
     shape = ->(set) { mid = set.values.map(&middle).transpose.map { it.sum / it.size }; set.transform_values { m = middle.(it); [m[0] - mid[0], m[1] - mid[1]] } }
     drawn = shape.(boxes)
-    # Drawn mirrored across: redrawn, it's mirrored the same way.
+    # Seeded mirrored across, it comes out mirrored too.
     flipped = boxes.transform_values { |b| [-middle.(b)[0], middle.(b)[1]] }
     after = shape.(described_class.new(view, frames:, seed: flipped).instance_variable_get(:@boxes))
     drawn.each { |id, (x, y)| expect(after.fetch(id)[0]).to be_within(1).of(-x); expect(after.fetch(id)[1]).to be_within(1).of(y) }
-    # Drawn as it is: the same.
+    # Seeded as drawn, it comes out unchanged.
     same = shape.(described_class.new(view, frames:, seed: boxes.transform_values(&middle)).instance_variable_get(:@boxes))
     drawn.each { |id, (x, y)| expect(same.fetch(id)).to match([be_within(1).of(x), be_within(1).of(y)]) }
   end
@@ -420,7 +419,7 @@ RSpec.describe Sourced::UI::Dashboard::Components::TopologyPage do
     expect(html).to include('class="nav"', 'class="topology-full"', 'data-pan-zoom', 'data-zoom="fit"', 'id="reactor-panel"',
                             'id="topology-map"', 'id="topology-map-next" hidden', 'Expand all', 'Collapse all')
     expect(html).not_to include('data-fullscreen', 'Crossings', '/topology/map', 'By namespace')
-    # One map, every namespace expanded: its reactors framed.
+    # One map, with every namespace expanded and framed.
     expect(html.scan('<svg class="boundary-map"').size).to eq(1)
     expect(html).to include('data-frame="spec_shop.*"', 'data-node="spec_shop.checkout"')
   end

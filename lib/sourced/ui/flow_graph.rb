@@ -55,19 +55,18 @@ module Sourced
         new(topology.map(&:to_h), group_id, starts:, context:, focus:, lineage:)
       end
 
-      # One message's flows, a command's or an event's: every way it comes
-      # about, from the initiators whose flows reach it, and everything that
-      # follows from it, to the end. One only reactions lead to, in a loop
-      # nothing starts, starts its own. It's the focus, and the graph's
-      # group_id is the reactor handling it (a command) or appending it (an
-      # event: what a command, else a reaction, of the topology's produces).
+      # The flows through one command or event: every path to it from the
+      # initiators that reach it, and everything downstream of it. A message
+      # no initiator reaches (in a loop only reactions feed) is its own start.
+      # The message is the focus. group_id is the reactor that handles it
+      # (command) or appends it (event; a command's reactor is preferred
+      # over a reaction's).
       #
-      # With +reads+ false, a read model nothing reacts through is left out:
-      # one a reaction hangs off stays, for the flow to go on past it.
+      # With +reads+ false, read models nothing reacts through are dropped.
       # @param topology [Array<#to_h>] Sourced.topology's nodes
-      # @param id [String] the message's type
-      # @param reads [Boolean] read models shown
-      # @return [FlowGraph, nil] nil if +id+ is no command or event in the topology
+      # @param id [String] message type
+      # @param reads [Boolean] include passive read models
+      # @return [FlowGraph, nil] nil unless +id+ is a command or event in the topology
       def self.for_message(topology, id, reads: true)
         topology = topology.map(&:to_h)
         message = topology.find { it[:id] == id && (it[:type] in 'command' | 'event') } or return
@@ -83,9 +82,9 @@ module Sourced
 
       attr_reader :group_id, :nodes, :edges, :starts, :focus
 
-      # +upstream+: start from the initiators reaching +starts+ (with +starts+
-      # themselves when none does), rather than +starts+.
-      # +reads+: false leaves out the read models nothing reacts through.
+      # +upstream+: start from the initiators that reach +starts+ instead
+      # (keeping any start nothing reaches).
+      # +reads+: false drops read models nothing reacts through.
       def initialize(topology, group_id, starts: nil, context: [], focus: nil, lineage: nil, reads: true, upstream: false)
         @group_id = group_id
         @context = context.to_set
@@ -155,9 +154,8 @@ module Sourced
         starts
       end
 
-      # Where flows start: commands nothing dispatches (a person, or something
-      # outside the app, sends them), and events nothing appends that
-      # something consumes.
+      # Where flows start: commands nothing dispatches (sent from outside),
+      # and consumed events nothing appends.
       def initiators
         @initiators ||= @all.select do |node|
           next false if @produced.include?(node[:id])
@@ -166,15 +164,15 @@ module Sourced
         end
       end
 
-      # The initiators whose flows reach any of +ids+, and those of +ids+ none
-      # reaches (in a loop nothing starts), or that are initiators themselves.
+      # The initiators that reach any of +ids+, plus any of +ids+ they don't
+      # reach (e.g. in an unstarted loop).
       def initiators_of(ids)
         reaching = initiators.map { it[:id] }.select { |start| reach([start]).intersect?(ids.to_set) }
         reached = reach(reaching)
         reaching + ids.reject { reached.include?(it) }
       end
 
-      # A read model nothing in +reached+ reacts through.
+      # Whether +id+ is a read model nothing in +reached+ reacts through.
       def unread?(id, reached)
         @by_id.dig(id, :type) == 'readmodel' && downstream(id).none? { reached.include?(it) }
       end

@@ -7,11 +7,9 @@ module Sourced
   module UI
     module Dashboard
       module Components
-        # Parked: what the Topology page listed below its map before the map
-        # took the whole page. Every crossing in a table, the self-contained
-        # reactors, and the events no reactor declares appending, with a facts
-        # header. Not rendered anywhere for now; kept to bring back on the
-        # Topology page or another one.
+        # Parked: the crossings table, self-contained reactors and unknown-source
+        # events the Topology page used to list below its map. Not rendered
+        # anywhere now; kept to bring back later.
         #
         #   TopologyCrossings(boundaries: Sourced::UI::Boundaries.build(Sourced.topology, reactors))
         #

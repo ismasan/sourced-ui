@@ -10,8 +10,7 @@ module Sourced
         # The column beside the topology map (TopologyPage) that a click
         # on a box fills: for a reactor, its own diagram (its statechart, if
         # it's a machine, else its event model) and what it handles, takes and
-        # sends. (A namespace's box expands it, rather than picking it:
-        # BoundaryMaps.)
+        # sends. Namespace boxes expand instead (BoundaryMaps).
         #
         # Patched in by id, over the empty one the page starts with.
         class ReactorPanel < Component
@@ -20,13 +19,13 @@ module Sourced
           # The empty panel, hidden until a box is picked.
           def self.empty = new(boundaries: nil, group_id: nil)
 
-          # What's in it: a Boundaries::Reactor, or nil.
+          # The Boundaries::Reactor shown, or nil.
           attr_reader :entry
 
-          # @return [String, nil] the box it's for, when there is one
+          # @return [String, nil] nil unless a reactor was found
           def group_id = @entry && @group_id
 
-          # Whether +group_id+ is a box on the map.
+          # Whether +group_id+ is a reactor on the map.
           def found? = !@entry.nil?
 
           # @param boundaries [Sourced::UI::Boundaries, nil]
@@ -42,8 +41,7 @@ module Sourced
           end
 
           def view_template
-            # Open while a box is picked: the class, not data-show, so that the
-            # stylesheet slides it in and out.
+            # A class rather than data-show, so CSS can slide it in and out.
             aside(id: ID, class: ['reactor-panel', ('is-open' if @entry)],
                   data: { 'class:is-open' => "$selected != ''" }, aria: { label: 'Selected reactor' }) do
               next unless @entry
@@ -301,28 +299,24 @@ module Sourced
             end
           end
 
-          # The Datastar expression that picks +group_id+: its URL's request,
-          # which patches the panel in and pushes the URL (Service's
-          # GET /topology/:group_id).
+          # Datastar expression that selects +group_id+ and requests
+          # GET /topology/:group_id, which patches the panel and pushes the URL.
           def self.pick(helpers, group_id)
             "$selected = #{group_id.to_json}; @get(#{url(helpers, group_id).to_json})"
           end
 
-          # The page with +group_id+'s box picked.
           def self.url(helpers, group_id) = helpers.url("/topology/#{Rack::Utils.escape_path(group_id)}")
 
-          # JavaScript pushing +url+ onto the browser's history, unless it's
-          # where it is already (by path: +url+ may be absolute), with the
-          # query the map's state is kept in (?collapsed, ?reads). An
-          # expression, not an if statement, as it's in Datastar expressions
-          # too (the close button's).
+          # JavaScript that pushes +url+ plus the current query (the map's
+          # state) unless the path is already there. An expression rather than
+          # an if statement so it can sit inside Datastar expressions.
           def self.push_history(url)
             "location.pathname !== new URL(#{url.to_json}, location).pathname && history.pushState(null, '', #{url.to_json} + location.search)"
           end
 
-          # JavaScript taking the map's URL back to +url+ (the map alone) as the
-          # panel closes, when it's at a box's (/topology/:group_id). Elsewhere,
-          # as in the Flows view, the URL isn't the panel's, so it's left be.
+          # JavaScript that returns to +url+ (the bare map) when the panel
+          # closes, but only from /topology/:group_id. Other pages, like the
+          # Flows view, keep their URL.
           def self.close_history(url)
             "location.pathname.startsWith(new URL(#{url.to_json} + '/', location).pathname) && #{push_history(url)}"
           end

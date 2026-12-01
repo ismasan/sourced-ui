@@ -2043,7 +2043,7 @@ dl.prop-table {
 .boundary-map__name { font-size: 12.5px; font-weight: 600; fill: var(--slate-800); }
 .boundary-map__link { cursor: pointer; }
 .boundary-map__node:hover .boundary-map__box { stroke: var(--teal-600); stroke-width: 2; }
-/* Where commands come in from outside: quieter than a reactor. */
+/* Client boxes (commands from outside), quieter than reactors. */
 .boundary-map__client { transition: opacity 0.12s; }
 .boundary-map__client .boundary-map__box { fill: var(--slate-50); stroke: var(--slate-400); stroke-dasharray: 3 2.5; filter: none; }
 .boundary-map__client-icon { fill: none; stroke: var(--slate-500); stroke-width: 1.4; }
@@ -2111,11 +2111,10 @@ a.reactor-pill:hover { border-color: var(--teal-600); border-left-color: var(--t
 .reactor-pill--projector { border-left-color: var(--em-readmodel-stroke); }
 .boundary-map__node--namespace .boundary-map__box { stroke: var(--slate-400); stroke-width: 1.5; }
 .boundary-map__node--namespace .boundary-map__stripe { fill: var(--slate-700); }
-/* A collapsed namespace opens with a click: a stack of boxes behind it. */
+/* Collapsed namespace: clickable, drawn as a stack of boxes. */
 .boundary-map__node--namespace { cursor: pointer; }
 .boundary-map__node--namespace .boundary-map__box { filter: drop-shadow(3px 3px 0 var(--slate-200)) drop-shadow(3px 3px 0 var(--slate-300)); }
-/* An expanded namespace's reactors, framed together, its collapse button
-   in the corner. */
+/* Expanded namespace: a frame around its reactors, with a collapse button. */
 .boundary-map__frame-box {
   fill: rgba(241, 245, 249, 0.7);
   stroke: var(--slate-300);
@@ -2136,9 +2135,8 @@ a.reactor-pill:hover { border-color: var(--teal-600); border-left-color: var(--t
   path { stroke: var(--teal-700); }
 }
 
-/* The boundaries map filling the page below the nav (/topology), to pan and zoom */
-/* The page is the nav and the map: the map takes what the nav leaves,
-   whatever the nav's height, and the page doesn't scroll. */
+/* Topology map (/topology): fills the height the nav leaves; the page
+   doesn't scroll. */
 body:has(> .topology-full) {
   display: flex;
   flex-direction: column;
@@ -2211,11 +2209,11 @@ body:has(> .topology-full) {
   button:disabled { background: white; color: var(--slate-400); cursor: default; }
 }
 
-/* The topology map's panel: a picked box's detail, beside the map */
+/* The picked box's detail panel, beside the map */
 .topology-full__body {
   flex: 1;
   min-height: 0;
-  overflow: hidden; /* the panel sliding in from past the right edge */
+  overflow: hidden; /* clips the panel sliding in */
   display: flex;
 }
 .topology-full__maps {
@@ -2226,15 +2224,11 @@ body:has(> .topology-full) {
 }
 .boundary-map__node.is-selected .boundary-map__box { stroke: var(--teal-600); stroke-width: 2.5; }
 
-/* As wide as its diagram needs, between its usual width and most of the
-   window: everything else in it wraps to that width rather than widening it
-   (inline-size containment leaves it out of the panel's own width). A
-   diagram wider still is scaled down to fit, rather than scrolled.
-   It slides in from the right edge when a box is picked (.is-open), and back
-   out when closed: display is transitioned too, so it stays laid out until
-   it's out of sight, and @starting-style is where it slides in from. Its
-   width moves too, from one box's to the next's: boundary_map.js sets it
-   from the one to the other, as fit-content alone gives nothing to move. */
+/* Sized to its diagram, up to 70vw; inline-size containment stops the
+   rest of its content widening it, and a wider diagram is scaled down.
+   Slides in from the right when .is-open. display is transitioned so it
+   stays visible while sliding out. fit-content can't transition, so
+   boundary_map.js animates width changes. */
 .reactor-panel {
   display: none;
   transform: translateX(100%);
@@ -2266,8 +2260,7 @@ body:has(> .topology-full) {
 @media (prefers-reduced-motion: reduce) {
   .reactor-panel { transition: none; }
 }
-/* On a phone there's no room beside the map: the panel covers it, the
-   window's full width, until closed (its × or Escape) back to the map. */
+/* On phones the panel covers the map at full width until closed. */
 @media (max-width: 640px) {
   .topology-full__body { position: relative; }
   .reactor-panel {
@@ -2534,7 +2527,7 @@ button.cmd:hover { text-decoration: none; border-color: var(--slate-400); }
 .flow-diagram__arrow { fill: var(--slate-400); fill: context-stroke; }
 .chart-card__canvas--flow { overflow-x: auto; padding: 1rem; background: white; }
 
-/* The Topology section's views, Map and Flows, as tabs in each one's toolbar */
+/* Map and Flows tabs in the Topology toolbars */
 .topology-tabs {
   display: inline-flex;
   gap: 1rem;
@@ -2555,8 +2548,8 @@ button.cmd:hover { text-decoration: none; border-color: var(--slate-400); }
   a[aria-current="page"] { color: var(--slate-900); border-bottom-color: var(--teal-600); }
 }
 
-/* The Flows view (/flows): the commands from outside down the left, and
-   the flows of the one picked beside them, to pan and zoom */
+/* Flows view (/flows): outside commands on the left, the picked one's
+   pannable flows beside them */
 .flows-list {
   flex: none;
   width: 260px;
@@ -2628,7 +2621,7 @@ button.cmd:hover { text-decoration: none; border-color: var(--slate-400); }
   touch-action: none;
 }
 .flows-view__canvas .flow-diagram.is-panning { cursor: grabbing; }
-/* Every reactor's steps alike here: none is the one the flows are about. */
+/* No reactor is the focus here, so draw all steps alike. */
 .flows-view__canvas .flow-diagram__node.is-external .flow-diagram__box { fill-opacity: 1; stroke-dasharray: none; }
 @media (max-width: 640px) {
   .flows-view .topology-full__body { flex-direction: column; }

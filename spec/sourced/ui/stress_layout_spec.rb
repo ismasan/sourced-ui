@@ -70,10 +70,9 @@ RSpec.describe Sourced::UI::StressLayout do
   end
 
   context 'with groups linked mostly through one hub' do
-    # Shaped like an expenses app: a hub (exp) with its group around it, a
-    # group (fa) whose nodes each link only to the hub, one of them (set)
-    # to nothing, a third group (doc) linked once, and a node (wq) in no
-    # group, linked to nothing.
+    # Like an expenses app: hub exp in group ex; group fa linked only to the
+    # hub (except set, linked to nothing); group doc linked once; and wq,
+    # ungrouped and unlinked.
     let(:groups) { { ex: %w[exp cat conv list ledger clist], fa: %w[imp up ul set], doc: %w[doc scan dlist] } }
     let(:edges) do
       %w[cat conv list ledger clist].map { ['exp', it] } +
@@ -100,7 +99,7 @@ RSpec.describe Sourced::UI::StressLayout do
 
     it 'fills a group linked only through the hub, and keeps what links to nothing near' do
       area = ->(poly) { poly.each_with_index.sum { |(x1, y1), i| x2, y2 = poly[(i + 1) % poly.size]; x1 * y2 - x2 * y1 }.abs / 2 }
-      # fa's boxes cover more than a quarter of its hull, not spread round the hub.
+      # fa's boxes fill over a quarter of its hull.
       expect(4 * 180 * 50 / area.(layout.hulls.fetch(:fa))).to be > 0.25
       d = ->(a, b) { pa = middle(layout, a); pb = middle(layout, b); Math.hypot(pa[0] - pb[0], pa[1] - pb[1]) }
       expect((layout.boxes.keys - ['wq']).map { d.('wq', it) }.min).to be < described_class::UNIT

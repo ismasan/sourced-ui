@@ -93,7 +93,7 @@ module Sourced
 
       def empty? = @crossings.empty?
 
-      # A message's class name, from its type.
+      # A message type's class name.
       def name_of(id) = @messages.dig(id, :name) || Sourced::Message.registry[id]&.name || id
 
       # The same boundaries a level up: reactors sharing the first segment of
@@ -101,8 +101,8 @@ module Sourced
       # groups them. See Grouped.
       def grouped = @grouped ||= Grouped.new(self)
 
-      # The namespaces that can be collapsed into one box: those of two or
-      # more reactors, by the key Grouped gives them (+expenses.*+).
+      # Namespaces with two or more reactors, which can collapse into one
+      # box, keyed as Grouped.key gives them (+expenses.*+).
       #
       # @return [Hash{String => Array<Reactor>}]
       def namespaces
@@ -110,8 +110,7 @@ module Sourced
                                  .select { |key, members| key.end_with?('.*') && members.size > 1 }
       end
 
-      # These boundaries with only the +collapsed+ namespaces (keys, as
-      # #namespaces has them) each one Group; the rest stay reactors.
+      # These boundaries with only the +collapsed+ namespaces grouped.
       #
       # @param collapsed [Array<String>]
       # @return [Grouped]
@@ -232,13 +231,12 @@ module Sourced
       # linked. A reactor whose group_id has one segment stands alone, as on
       # the consumer group list. Answers what BoundaryMap draws.
       #
-      # With +collapsed+, only those namespaces are grouped: the other
-      # reactors stay as they are, linked as they are (Boundaries#view).
+      # With +collapsed+, only those namespaces are grouped (Boundaries#view).
       class Grouped
         attr_reader :reactors, :crossings, :links
 
-        # The namespace a group_id is in (+expenses.*+), or the group_id
-        # itself, for one of a single segment.
+        # A group_id's namespace (+expenses.*+), or the group_id itself if it
+        # has a single segment.
         def self.key(group_id)
           head, rest = group_id.split('.', 2)
           rest ? "#{head}.*" : group_id
@@ -252,7 +250,7 @@ module Sourced
         end
 
         # @param boundaries [Boundaries]
-        # @param collapsed [Array<String>, nil] the namespaces to group; nil for all
+        # @param collapsed [Array<String>, nil] namespaces to group; nil for all
         def initialize(boundaries, collapsed: nil)
           @boundaries = boundaries
           @collapsed = collapsed&.to_set
@@ -282,7 +280,7 @@ module Sourced
 
         private
 
-        # A group_id's box: its namespace's, if that's grouped, else its own.
+        # The box a group_id is drawn in: its namespace if grouped, else its own.
         def key(group_id)
           key = self.class.key(group_id)
           !@collapsed || @collapsed.include?(key) ? key : group_id

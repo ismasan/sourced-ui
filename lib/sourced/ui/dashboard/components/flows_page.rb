@@ -9,12 +9,11 @@ module Sourced
   module UI
     module Dashboard
       module Components
-        # The Topology section's two views, Map (/topology) and Flows (/flows),
-        # as tabs at the start of each one's toolbar.
+        # Tabs switching between the Topology section's Map and Flows views.
         class TopologyTabs < Component
           TABS = [['Map', '/topology'], ['Flows', '/flows']].freeze
 
-          # @param current [String] the tab showing: 'Map' or 'Flows'
+          # @param current [String] 'Map' or 'Flows'
           def initialize(current:)
             @current = current
           end
@@ -28,30 +27,23 @@ module Sourced
           end
         end
 
-        # The Flows view (/flows): down the left, the commands sent into the
-        # app from outside (Boundaries::Reactor#entries, those the map's
-        # Client boxes send), by namespace and by the reactor handling each;
-        # beside them, the flows of the message picked (FlowGraph.for_message),
-        # to pan and zoom as the map does (boundary_map.js). Any command's or
-        # event's flows can be shown at its URL, /flows/:message_type, listed
-        # or not.
+        # The Flows view (/flows). The left list shows commands sent from
+        # outside (Boundaries::Reactor#entries), grouped by namespace and
+        # reactor. Beside it is the picked message's FlowGraph, with pan and
+        # zoom from boundary_map.js. /flows/:message_type works for any
+        # command or event, listed or not.
         #
-        # A click on a listed command, or on a command or event's box in the
-        # diagram (drilling into its own flows), fetches its flows (a Datastar
-        # request), patching Main in and pushing its URL, as the map's panel
-        # does; the back and forward buttons fetch the message their URL is
-        # for. The Reads switch asks for them again, read models nothing reacts
-        # through left out or not. The caption's name opens the schema, and
-        # its "open" link the reactor's ReactorPanel beside the flows, as on
-        # the map.
+        # Clicking a listed command, or a command/event box in the diagram,
+        # makes a Datastar request that patches Main in and pushes the URL.
+        # Back/forward refetch the message for that URL. The Reads switch
+        # refetches with or without passive read models.
         class FlowsPage < Component
-          # The commands sent from outside, by namespace: [label, key, [Boundaries::Reactor]].
+          # A namespace's reactors that take commands from outside.
           Section = Data.define(:label, :key, :reactors)
 
           # @param boundaries [Sourced::UI::Boundaries]
-          # @return [Array<Section>] namespaces with a reactor taking commands
-          #   from outside, each by its label (the module its reactors share),
-          #   those with one label together
+          # @return [Array<Section>] one per namespace label; namespaces
+          #   sharing a label are merged
           def self.sections(boundaries)
             grouped = boundaries.reactors.select { it.entries.any? }.group_by { Boundaries::Grouped.key(it.group_id) }
             labelled = grouped.map { |key, members| [Boundaries::Grouped.label(key, members), key, members] }
@@ -60,8 +52,8 @@ module Sourced
             end.sort_by(&:label)
           end
 
-          # The command to start on for +key+, a reactor's group_id or a
-          # namespace's (+expenses.*+): its first listed one, if any.
+          # The first listed command for +key+, a reactor's group_id or a
+          # namespace key (+expenses.*+).
           # @return [String, nil]
           def self.first_entry(boundaries, key)
             sections(boundaries).flat_map(&:reactors).find do |reactor|
@@ -69,29 +61,26 @@ module Sourced
             end&.entries&.first
           end
 
-          # JavaScript telling the page's script a command's flows were
-          # patched in, to fit them (boundary_map.js).
+          # Tells boundary_map.js new flows were patched in, so it refits them.
           PATCHED = "window.dispatchEvent(new CustomEvent('flows-patched'))"
 
-          # The Datastar expression loading +type+'s flows, picking it.
+          # Datastar expression that picks +type+ and loads its flows.
           def self.pick_expression(helpers, type)
             "$message = #{type.to_json}, @get(#{url(helpers, type).to_json})"
           end
 
-          # The Datastar expression opening +group_id+'s ReactorPanel beside
-          # the flows, as a click on its box on the map does, the URL left as
-          # it is (GET /topology/:group_id?history=none).
+          # Datastar expression that opens +group_id+'s ReactorPanel beside the
+          # flows without changing the URL (?history=none).
           def self.open_panel(helpers, group_id)
             url = "#{ReactorPanel.url(helpers, group_id)}?history=none"
             "$selected = #{group_id.to_json}; @get(#{url.to_json})"
           end
 
-          # The +data-+ attributes of something a click on loads +type+'s flows.
+          # Click handler attributes that load +type+'s flows.
           def self.pick(helpers, type) = { 'on:click__prevent' => pick_expression(helpers, type) }
 
-          # The commands +graph+'s flows start from, which the list shows
-          # picked: those of its starts that are commands (not an event
-          # nothing appends), whether listed or not.
+          # The commands +graph+ starts from, highlighted in the list. Starts
+          # that are events (appended by nothing) are excluded.
           # @param graph [FlowGraph, nil]
           # @return [Array<String>]
           def self.initiators(graph)
@@ -101,12 +90,11 @@ module Sourced
             graph.starts.select { commands.include?(it) }
           end
 
-          # The URL of +type+'s flows.
           def self.url(helpers, type, reads: true)
             helpers.url("/flows/#{Rack::Utils.escape_path(type)}#{'?reads=false' unless reads}")
           end
 
-          # The commands, flows and schemas, patched in by id.
+          # The caption and diagram, patched in by id.
           class Main < Component
             ID = 'flows-main'
             CANVAS_ID = 'flows-canvas'
@@ -155,8 +143,8 @@ module Sourced
               end
             end
 
-            # A command or event's box loads its own flows, as a click on the
-            # list does; the one showing, nothing.
+            # Command and event boxes drill into their own flows, except the
+            # one already showing.
             def node_data(node)
               return {} unless %i[command event].include?(node.kind) && node.id != @message
 
@@ -169,7 +157,7 @@ module Sourced
           # @param boundaries [Sourced::UI::Boundaries]
           # @param graph [FlowGraph, nil] the message's flows, or nil for none picked
           # @param message [String, nil] the message picked
-          # @param reads [Boolean] read models nothing reacts through shown
+          # @param reads [Boolean] show read models nothing reacts through
           def initialize(boundaries:, graph: nil, message: nil, reads: true)
             @boundaries = boundaries
             @graph = graph
@@ -180,7 +168,7 @@ module Sourced
           def view_template
             Layout(title: 'Flows · Topology · Sourced') do
               signals = { message: @message.to_s, initiators: self.class.initiators(@graph), projections: @reads, selected: '' }.to_json
-              # The back and forward buttons: the message their URL is for, or none.
+              # Back/forward: load the URL's message, or none.
               navigate = "$message = evt.detail.id; @get(evt.detail.url || #{helpers.url('/flows?history=pop').to_json})"
               div(class: 'topology-full flows-view',
                   data: { signals:, 'pan-zoom' => true, 'topology-url' => helpers.url('/flows'),
@@ -189,7 +177,7 @@ module Sourced
                 div(class: 'topology-full__body') do
                   render_list
                   render Main.new(boundaries: @boundaries, graph: @graph, message: @message)
-                  # A reactor's detail, its caption's "open" link fills.
+                  # Filled by the caption's "open" link.
                   render ReactorPanel.empty
                 end
               end
@@ -247,8 +235,8 @@ module Sourced
                 reactor.entries.each do |type|
                   url = self.class.url(helpers, type)
                   li do
-                    # Picked when the flows showing start from it ($initiators),
-                    # as when it's clicked, whatever message they're for.
+                    # Highlighted when the shown flows start from it, even if
+                    # a different message was picked.
                     a(href: url, class: ['flows-list__command', ('is-selected' if self.class.initiators(@graph).include?(type))],
                       title: type,
                       data: { 'on:click__prevent' => "$initiators = [#{type.to_json}], #{self.class.pick_expression(helpers, type)}",

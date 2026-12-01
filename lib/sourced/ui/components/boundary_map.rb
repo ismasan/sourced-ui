@@ -18,28 +18,21 @@ module Sourced
       # links, and the reactors only they link (most read models), so the
       # reactors that drive each other stand out.
       #
-      # With +clients+, each reactor (or collapsed namespace) taking commands
-      # from outside (Reactor#entries: no reactor dispatches them, so a UI,
-      # an API or a script does) gets a client box of its own beside it, an
-      # arrow from it labelled with them. Laid out as a stub (StressLayout),
-      # it hangs just off its reactor, on the side away from the rest.
+      # With +clients+, each reactor (or collapsed namespace) that takes
+      # commands from outside (Reactor#entries: sent by a UI, API or script)
+      # gets a client box beside it, on the side away from the rest.
       #
       # Hovering a reactor dims every arrow but its own.
       #
-      # Laid out by StressLayout, with no direction to it, on two levels:
-      # +frames+ draws the reactors of each namespace given (an expanded one,
-      # where the others are collapsed into a box each: Boundaries#view) in a
-      # hull of their own, laid out together, and the namespaces (and the
-      # reactors in none) are laid out around each other, those that send
-      # each other messages near. Inside a namespace, the reactors linked
-      # outside it face the way their lines go; the rest keep out of it.
-      # Arrows run straight between boxes; those between the same two bow
-      # apart.
+      # Laid out undirected by StressLayout, on two levels: each expanded
+      # namespace in +frames+ is laid out inside a hull, then namespaces and
+      # loose reactors are placed around each other, those that exchange
+      # messages close together. Reactors linked outside their namespace sit
+      # on that side of it. Several arrows between the same two boxes bow apart.
       #
-      # +seed+ is where boxes are now, as drawn (a group_id => its middle):
-      # the same map lays out the same way whatever it is, but mirrored,
-      # across or down, to keep nearest it. A namespace's reactors count as
-      # where its box was, and its box as where they were.
+      # +seed+ (where boxes are drawn now) only picks how the deterministic
+      # layout is mirrored, so boxes move least. A namespace's box and its
+      # reactors stand in for each other's old positions.
       class BoundaryMap < Sidereal::Components::BaseComponent
         BOX_W = 184
         BOX_H = 50
@@ -64,15 +57,11 @@ module Sourced
         # @param title [String] accessible name for the drawing
         # @param node_data [#call, nil] a reactor's (or a group's) box => more
         #   +data-+ attributes for it, such as a Datastar click handler
-        # @param frames [Hash{String => Hash}] namespace key => {label:, members:
-        #   [group_id]}, the namespaces to frame
-        # @param frame_data [#call, nil] a frame's key => +data-+ attributes for
-        #   its collapse button
-        # @param seed [Hash{String => Array}] group_id => [x, y], where its box's
-        #   middle is drawn now (a client's id is CLIENT and its reactor's)
-        # @param clients [Boolean] whether to draw where commands from outside come in
-        # @param client_href [#call, nil] a client's URL from its reactor's
-        #   group_id (or its collapsed namespace's key), or nil for none
+        # @param frames [Hash{String => Hash}] namespaces to frame: key => {label:, members:}
+        # @param frame_data [#call, nil] frame key => +data-+ attributes for its collapse button
+        # @param seed [Hash{String => Array}] box id => [x, y] of its middle as drawn now
+        # @param clients [Boolean] whether to draw client boxes
+        # @param client_href [#call, nil] a client's URL from its reactor's group_id, or nil
         def initialize(boundaries, href: nil, projections: true, title: 'Reactor boundaries', node_data: nil,
                        frames: {}, frame_data: nil, seed: {}, clients: false, client_href: nil)
           @boundaries = boundaries
@@ -82,12 +71,11 @@ module Sourced
           @node_data = node_data
           @frame_data = frame_data
           @title = title
-          # Marker ids of its own: a page may draw more than one map, and
-          # url(#id) finds the first.
+          # Unique marker ids: a page may draw several maps, and url(#id) finds the first.
           @arrow = ['bm-arrow', ('ns' if Boundaries::Grouped === boundaries), (projections ? 'all' : 'driving')].compact.join('-')
           @links = self.class.links(boundaries, projections)
           shown = self.class.shown(boundaries, projections)
-          # A collapsed namespace is drawn linked or not: it's there to open.
+          # Collapsed namespaces are always drawn, so they can be expanded.
           @reactors = boundaries.reactors.select { shown.include?(it.group_id) || Boundaries::Group === it }
           drawn = @reactors.map(&:group_id).to_set
           @clients = clients ? @reactors.select { it.entries.any? }.to_h { ["#{CLIENT}#{it.group_id}", it] } : {}
@@ -111,14 +99,13 @@ module Sourced
 
         def empty? = @reactors.empty?
 
-        # The links drawn: every one, or none of the reads.
+        # The links to draw: projections only with +projections+.
         def self.links(boundaries, projections)
           boundaries.links.select { projections || it.kind != :projection }
         end
 
-        # The group_ids of the reactors drawn: every one, linked or not, but
-        # without reads, a read model only if it's linked otherwise (as one
-        # dispatching commands is). Collapsed namespaces aside.
+        # Group_ids of the reactors to draw (Groups aside). Without
+        # +projections+, a read model is drawn only if it's otherwise linked.
         def self.shown(boundaries, projections)
           linked = links(boundaries, projections).flat_map { [it.from, it.to] }.to_set
           boundaries.reactors.filter_map do |reactor|
@@ -168,10 +155,8 @@ module Sourced
 
         private
 
-        # Lays the map out: sets @boxes (each drawn reactor's or group's box,
-        # by group_id, its top left), @hulls and @titles (each frame's outline,
-        # and its title strip's top left), @paths (each link's SVG path) and
-        # @width and @height.
+        # Sets @boxes (top lefts), @hulls, @titles (title strip top lefts),
+        # @paths, @width and @height.
         def compose
           stubs = @clients.transform_values(&:group_id)
           # A framed reactor's client is framed with it.
@@ -187,8 +172,7 @@ module Sourced
           @hulls = layout.hulls
           @titles = layout.titles
           @paths = {}
-          # Arrows between the same two boxes, either way, bowed apart: by
-          # the way from the one to the other, so each way bows its own side.
+          # Bow apart arrows between the same two boxes, each direction to its own side.
           @links.group_by { [it.from, it.to].sort }.each do |(a, b), list|
             list = list.sort_by { [it.from == a ? 0 : 1, KINDS.index(it.kind) || 0] }
             list.each_with_index do |link, i|
@@ -197,9 +181,8 @@ module Sourced
           end
         end
 
-        # Where each box is drawn now (StressLayout's seed, to mirror the map
-        # to): or, newly drawn, where its namespace's box was, or a
-        # namespace's box where its reactors were.
+        # Current box positions, for StressLayout's seed. A new box takes its
+        # namespace's old position, or a namespace its reactors' average.
         def seeds
           return {} if @seed.empty?
 
@@ -220,8 +203,8 @@ module Sourced
           [box.x + w / 2.0, box.y + h / 2.0]
         end
 
-        # From +from+'s box to +to+'s, bowed +offset+ out from straight, to
-        # the side of the way from +a+ to +b+ (the two, in order).
+        # Path from +from+'s box to +to+'s, bowed +offset+ sideways relative
+        # to the direction from +a+ to +b+.
         def curve(from, to, a, b, offset)
           p0 = centre(from)
           p2 = centre(to)
@@ -238,8 +221,7 @@ module Sourced
           "M #{f s[0]} #{f s[1]} C #{f c1[0]} #{f c1[1]} #{f c2[0]} #{f c2[1]} #{f e[0]} #{f e[1]}"
         end
 
-        # Where a line from a box's middle towards +towards+ leaves the box,
-        # +w+ by +h+.
+        # Where a line from a +w+ x +h+ box's middle towards +towards+ leaves it.
         def rim(middle, towards, (w, h))
           dx = towards[0] - middle[0]
           dy = towards[1] - middle[1]
@@ -252,8 +234,7 @@ module Sourced
         # Room for a frame's title and its collapse button.
         def frame_title_w(key) = @frames.fetch(key)[:label].length * CHAR_W + BUTTON + 24
 
-        # The namespace's hull, its title above its reactors, and a button
-        # beside the title collapsing it.
+        # A namespace's hull, title and collapse button.
         def draw_frame(s, key, frame)
           hull = @hulls.fetch(key)
           tx, ty = @titles.fetch(key)
@@ -300,12 +281,11 @@ module Sourced
           end
 
           entries = reactor.entries.size
-          # A client beside it says so.
+          # With clients drawn, the client box shows these instead.
           entries.zero? || @clients.any? ? kind.to_s : "#{kind} · #{entries} from outside"
         end
 
-        # Where +reactor+'s commands from outside come in: a box of its own,
-        # lit and dimmed along with its line.
+        # The box for +reactor+'s commands from outside, highlighted with its line.
         def draw_client(s, id, reactor)
           box = @boxes.fetch(id)
           url = @client_href&.call(reactor.group_id)
@@ -350,7 +330,7 @@ module Sourced
 
           lines = @labels.fetch(link.id)
           list = list?(lines)
-          # A list reads down its bullets, from the left whichever side it's on.
+          # Lists are left-aligned on either side of the line.
           anchor = list ? 'start' : spot[:anchor]
           x = anchor == 'end' ? spot[:x] + spot[:w] : spot[:x]
           s.text(class: "boundary-map__label boundary-map__label--#{link.kind}", 'text-anchor': anchor,
@@ -372,7 +352,7 @@ module Sourced
 
         BULLET_W = 8 # a listed message's bullet, and the space after it
 
-        # Two messages or more: drawn as a list, each bulleted.
+        # Two or more messages are drawn as a bulleted list.
         def list?(lines) = lines.size > 1
 
         def more?(line) = line.match?(/\A\+\d+ more\z/)
@@ -381,12 +361,10 @@ module Sourced
         CLEARANCE = 3   # around labels and boxes, kept free of other labels
         SLIDES = [0, 16, 32].freeze # how far out from its line a label may go, when there's no room by it
 
-        # Each label beside its own line, where it overlaps no box, title and
-        # no other label: the spot nearest the middle of the line, on its
-        # right if there's room, else its left, else above or below it;
-        # failing those, a little further out (SLIDES). The most lines first,
-        # they're hardest to fit. A label with no free spot goes where it
-        # covers least.
+        # Places each label beside its line, clear of boxes, titles and other
+        # labels: nearest the line's middle, trying right, left, above, below,
+        # then further out (SLIDES). Longest labels go first, being hardest to
+        # fit; one with no free spot goes where it covers least.
         #
         # @return [Hash{String => Hash}] link id => {x:, y:, w:, h:, anchor:}, its box's top left
         def place_labels
@@ -477,7 +455,7 @@ module Sourced
           return [] if link.kind == :projection
 
           names = link.crossings.map { @short.fetch(it.name) }.uniq
-          # A client's, all one way in: how many, past a few.
+          # A client's label just counts its commands, past a few.
           return ["#{names.size} commands"] if @clients.key?(link.from) && names.size > MAX_LINES
 
           names = names.first(MAX_LINES - 1) + ["+#{names.size - MAX_LINES + 1} more"] if names.size > MAX_LINES

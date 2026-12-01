@@ -176,14 +176,13 @@ module Sourced
           datastar.stream { |sse| sse.patch_elements schema }
         end
 
-        # The boundaries map at full width, every namespace collapsed but
-        # those ?expanded=expenses,documents has; ?reads=false with reads
-        # hidden, and ?clients=false with no clients drawn.
+        # The boundaries map. Namespaces are collapsed except those in
+        # ?expanded=expenses,documents. ?reads=false hides reads;
+        # ?clients=false hides client boxes.
         #
-        # Asked by the map itself (a Datastar request, as a namespace is
-        # expanded or collapsed, or reads switched), it's the map as the
-        # signals have it, into the hidden element the map's script moves it
-        # in from; and the URL's query is set to match, so a reload keeps it.
+        # A Datastar request (from the map's own controls) gets the map for
+        # the current signals, patched into the hidden staging element, and
+        # the URL's query is updated to match so a reload keeps the state.
         get '/topology' do
           next render_topology unless datastar.sse?
 
@@ -202,22 +201,19 @@ module Sourced
           query = topology_query(boundaries:, collapsed:, projections:, clients:)
           datastar.stream do |sse|
             sse.patch_elements diagram
-            # Spent: not to be sent along with every request after.
+            # Clear it so it isn't sent with every later request.
             sse.patch_signals(positions: '')
             sse.execute_script "history.replaceState(history.state, '', location.pathname + #{query.to_json})"
           end
         end
 
-        # The map with a box picked: a reactor's (by its group_id), or a
-        # namespace's (expenses.*), lit, and its detail open in the panel.
+        # The map with a reactor (group_id) or namespace (expenses.*) selected
+        # and its panel open.
         #
-        # Loaded, it's the whole page. Fetched by a click on a box (a Datastar
-        # request), it's the panel, patched in, and this URL pushed onto the
-        # browser's history, so the back button goes back to the box before.
-        # ?history=pop is the back button's own fetch (boundary_map.js), the
-        # URL already the browser's: nothing pushed. ?history=none is the
-        # Flows view's, opening the panel beside its flows: nothing pushed
-        # either, the URL being the flows'.
+        # A full load renders the whole page. A Datastar request (a box click)
+        # patches in the panel and pushes this URL onto history. Nothing is
+        # pushed for ?history=pop (boundary_map.js's popstate fetch) or
+        # ?history=none (the Flows view opening a panel on its own URL).
         get '/topology/:group_id' do |group_id:|
           reactors = Sourced.router.reactors
           boundaries = Sourced::UI::Boundaries.build(Sourced.topology, reactors)
@@ -236,11 +232,10 @@ module Sourced
           end
         end
 
-        # The Flows view, no command picked. ?reactor= is a reactor's group_id,
-        # or a namespace's key (expenses.*), as a Client box on the map has
-        # it: its first command from outside is picked, and the list scrolled
-        # to it (the URL's fragment, which the page's script reads).
-        # The back button's fetch (?history=pop) gets the empty view patched in.
+        # The Flows view with nothing picked. ?reactor=<group_id or ns.*> (a
+        # map Client box link) redirects to that reactor's first command, with
+        # the key as the URL fragment so the list scrolls to it. A Datastar
+        # request (?history=pop) gets the empty view patched in.
         get '/flows' do
           boundaries = Sourced::UI::Boundaries.build(Sourced.topology, Sourced.router.reactors)
           unless (key = request.params['reactor'].to_s.strip).empty?
@@ -256,12 +251,10 @@ module Sourced
           end
         end
 
-        # A message's flows, a command's or an event's: where it comes from and
-        # all that follows from it. Any message, listed or not, or a box in
-        # another's flows. Fetched by a click (a Datastar request),
-        # they're patched in, and the URL pushed; ?history=pop is the back
-        # button's own fetch (nothing pushed), ?history=replace the Reads
-        # switch's (the URL's query set to match).
+        # Flows for any command or event: where it comes from and what follows.
+        # A Datastar request patches them in and pushes the URL, except
+        # ?history=pop (back button, nothing pushed) and ?history=replace
+        # (Reads switch, URL replaced).
         get '/flows/:message_type' do |message_type:|
           boundaries = Sourced::UI::Boundaries.build(Sourced.topology, Sourced.router.reactors)
           reads = flows_reads
@@ -408,10 +401,7 @@ module Sourced
           halt 409, e.message
         end
 
-        # The group_ids of the reactors registered now. The store keeps the
-        # offsets of any it has had, those whose classes have gone too.
-        # The Topology page, with +panel+ open if given, as the query has it
-        # (?expanded, ?reads: see GET /topology).
+        # The Topology page for the query (see GET /topology), with +panel+ open.
         def render_topology(boundaries: Sourced::UI::Boundaries.build(Sourced.topology, Sourced.router.reactors),
                             panel: nil)
           expanded = request.params['expanded'].to_s.split(',').map { "#{it.strip}.*" }
@@ -425,16 +415,16 @@ module Sourced
           component(Components::FlowsPage.new(boundaries:, graph:, message:, reads:))
         end
 
-        # Reads shown in the Flows view: the switch's signal, asked by the
-        # page, else the query's ?reads.
+        # Whether the Flows view shows reads: the signal on Datastar
+        # requests, else ?reads.
         def flows_reads
           return datastar.signals['projections'] != false if datastar.sse?
 
           request.params['reads'] != 'false'
         end
 
-        # The query keeping the map's state: ?expanded=a,b&reads=false&clients=false,
-        # each left out when it's the default (every namespace collapsed).
+        # The map's state as ?expanded=a,b&reads=false&clients=false, omitting
+        # defaults.
         def topology_query(boundaries:, collapsed:, projections:, clients:)
           params = []
           expanded = boundaries.namespaces.keys - collapsed
@@ -446,6 +436,8 @@ module Sourced
           params.empty? ? '' : "?#{params.join('&')}"
         end
 
+        # The group_ids of the reactors registered now. The store keeps the
+        # offsets of any it has had, those whose classes have gone too.
         def registered_groups = Sourced.router.reactors.map(&:group_id)
 
         def per_page
