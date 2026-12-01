@@ -345,6 +345,44 @@ RSpec.describe Sourced::UI::Dashboard::App do
     end
   end
 
+  describe 'GET /runs/:message_id' do
+    let(:install) { SpecLight::Install.new(payload: { light_id: 'lamp-1' }) }
+
+    before { Sourced.handle!(SpecLight, install) }
+
+    it "lists the run's messages beside a diagram of them, and the data of the one it's for" do
+      get "/runs/#{install.id}"
+      expect(last_response.status).to eq(200)
+      body = last_response.body
+      # The command, and the event it appended next: a chain, at one level.
+      expect(body).to match(%r{<a href="#message-#{install.id}" [^>]*class="run-list__message run-list__message--command is-picked"[^>]*>.*?</a></li><li><a [^>]*run-list__message--event}m)
+      expect(body).to include('class="flow-diagram__node flow-diagram__node--command is-clickable"',
+                              %(&quot;picked&quot;:&quot;#{install.id}&quot;), '<dt>light_id</dt><dd>lamp-1</dd>')
+      # Its data showing; the rest's hidden until picked.
+      expect(body).to match(/<div id="message-#{install.id}" class="run-data" data-show/)
+      expect(body.scan('class="run-data" style="display: none"').size).to eq(1)
+      expect(body).to include('aria-current="page">Log<')
+    end
+
+    it 'shows a window of a long run around the message asked for' do
+      stub_const('Sourced::UI::Dashboard::Components::RunPage::MAX_MESSAGES', 1)
+      appended = Sourced.store.read_correlation_batch(install.id).last
+      get "/runs/#{appended.id}"
+      expect(last_response.body).to include(%(&quot;picked&quot;:&quot;#{appended.id}&quot;), 'Messages 2–2 of 2.')
+      expect(last_response.body).not_to include(%(href="#message-#{install.id}"))
+    end
+
+    it 'links from a message in the log' do
+      get '/log/1'
+      expect(last_response.body).to match(%r{href="http://example.org/runs/[^"]+"[^>]*>view run})
+    end
+
+    it '404s for a message not stored' do
+      get '/runs/nope'
+      expect(last_response.status).to eq(404)
+    end
+  end
+
   describe 'GET /reactors/:group_id' do
     it 'links each consumer group to its reactor page' do
       get '/'

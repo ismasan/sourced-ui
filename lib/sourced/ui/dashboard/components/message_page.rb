@@ -63,6 +63,9 @@ module Sourced
                       dd do
                         ref = _d.on.click.get(helpers.url("/events/#{@current_message.id}/correlation"))
                         a(href: '#', data: ref.to_h) { @current_message.correlation_id }
+                        plain ' · '
+                        a(href: helpers.url("/runs/#{Rack::Utils.escape_path(@current_message.id)}"),
+                          title: "This message's run: its messages over its flows") { 'view run' }
                       end
                       dt { 'causation ID' }
                       dd { @current_message.causation_id || '(root)' }

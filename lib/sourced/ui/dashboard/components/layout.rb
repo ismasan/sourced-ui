@@ -26,7 +26,7 @@ module Sourced
           # reached from System, a message's from Log).
           SECTIONS = [
             ['System', '/', %w[/reactors]],
-            ['Log', '/log', %w[/log /events]],
+            ['Log', '/log', %w[/log /events /runs]],
             ['Topology', '/topology', %w[/topology /flows]],
             ['Offsets', '/offsets', %w[/offsets]]
           ].freeze

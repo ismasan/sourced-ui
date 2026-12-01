@@ -12,6 +12,7 @@ require 'sourced/ui/dashboard/components/message_page'
 require 'sourced/ui/dashboard/components/events_tree'
 require 'sourced/ui/dashboard/components/topology_page'
 require 'sourced/ui/dashboard/components/flows_page'
+require 'sourced/ui/dashboard/components/run_page'
 require 'sourced/ui/dashboard/components/topology_crossings'
 require 'sourced/ui/dashboard/components/boundary_maps'
 require 'sourced/ui/dashboard/components/message_name'
@@ -273,6 +274,17 @@ module Sourced
             else sse.execute_script "location.pathname !== new URL(#{page_url.to_json}, location).pathname && history.pushState(null, '', #{page_url.to_json})"
             end
           end
+        end
+
+        # One run: the correlation of +message_id+ (any message in it), drawn
+        # from its messages alone, by causation (RunGraph), with the data of
+        # the message picked. +message_id+'s starts picked.
+        get '/runs/:message_id' do |message_id:|
+          messages = store.read_correlation_batch(message_id)
+          halt 404, 'Not found' if messages.empty?
+
+          boundaries = Sourced::UI::Boundaries.build(Sourced.topology, Sourced.router.reactors)
+          component Components::RunPage.new(boundaries:, messages:, picked: message_id)
         end
 
         get '/reactors/:group_id' do |group_id:|

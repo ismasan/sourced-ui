@@ -17,6 +17,9 @@ module Sourced
               button(class: 'toggle-payloads', data: { 'on:click' => '$showPayloads = !$showPayloads'  }) do
                 span(data: { text: '$showPayloads ? "Hide Payloads" : "Show Payloads"' })
               end
+              if @event_id
+                a(href: helpers.url("/runs/#{Rack::Utils.escape_path(@event_id)}"), class: 'events-tree__flows') { 'View this run' }
+              end
               ul(class: 'tree tree-view') do
                 @events.each do |node|
                   render_node(node)

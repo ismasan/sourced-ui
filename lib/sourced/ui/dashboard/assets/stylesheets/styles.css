@@ -2627,3 +2627,66 @@ button.cmd:hover { text-decoration: none; border-color: var(--slate-400); }
   .flows-view .topology-full__body { flex-direction: column; }
   .flows-list { width: auto; max-height: 35vh; border-right: 0; border-bottom: 1px solid var(--slate-200); }
 }
+
+.events-tree__flows { margin-left: 0.75rem; font-size: 0.9em; }
+
+/* One run (RunPage): its messages down the left, as they came about; the
+   flows beside them, the run laid over them; the data of the message picked
+   under those. */
+.run-view__title { margin: 0; font-size: 15px; }
+.run-view__main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.run-view__canvas .flow-diagram { width: 100%; height: 100%; }
+.run-view__canvas .flow-diagram__node.is-lit .flow-diagram__box { stroke-width: 3; filter: drop-shadow(0 0 4px rgba(15, 23, 42, 0.35)); }
+.run-view__data {
+  flex: none;
+  height: 230px;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 0.75rem 1rem;
+  background: white;
+  border-top: 1px solid var(--slate-200);
+  font-size: 13px;
+}
+.run-data__head { margin-bottom: 0.6rem; }
+.run-data__head a { color: var(--teal-700); text-decoration: none; }
+.run-data__type--command { color: var(--em-command-ink); }
+.run-data__type--event { color: var(--em-event-ink); }
+.run-data__payload, .run-data__meta {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.2rem 1rem;
+  margin: 0;
+  font-family: ui-monospace, 'SF Mono', Menlo, Monaco, monospace;
+  font-size: 12px;
+}
+.run-data__payload dt { color: var(--slate-500); text-align: right; }
+.run-data__payload dd, .run-data__meta dd { margin: 0; overflow-wrap: anywhere; }
+.run-data__payload pre { margin: 0; white-space: pre-wrap; }
+.run-data__meta { margin-top: 0.8rem; padding-top: 0.6rem; border-top: 1px dashed var(--slate-200); color: var(--slate-500); font-size: 11px; }
+.run-data__meta dt { text-align: right; }
+.run-data__empty { margin: 0; }
+
+.run-list { padding: 0.5rem 0 2rem; width: 300px; min-width: 200px; max-width: 60vw; resize: horizontal; }
+.run-list__tree, .run-list__tree ul { list-style: none; margin: 0; padding: 0; }
+/* Nested only where a step branches: each branch a chain of its own. */
+.run-list__tree .run-list__branches { margin: 0.15rem 0 0.15rem 0.9rem; }
+.run-list__branch { border-left: 1px solid var(--slate-300); }
+.run-list__branch + .run-list__branch { margin-top: 0.35rem; }
+.run-list__message, .run-list__reaction {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  padding: 0.22rem 0.6rem 0.22rem 0.75rem;
+  border-left: 3px solid transparent;
+  text-decoration: none;
+  cursor: pointer;
+}
+.run-list__message--command { color: var(--em-command-ink); }
+.run-list__message--event { color: var(--em-event-ink); }
+.run-list__reaction { color: var(--slate-600); font-size: 12px; font-style: italic; white-space: nowrap; }
+.run-list__reaction .run-list__name { font-weight: 400; }
+.run-list__message.is-hovered, .run-list__reaction:hover { background: var(--slate-50); }
+.run-list__message.is-picked, .run-list__reaction.is-picked { background: var(--slate-100); border-left-color: var(--slate-700); }
+.run-list__name { font-weight: 500; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-list__time { margin-left: auto; flex: none; color: var(--slate-400); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.run-list__cut { padding: 0.5rem 0.75rem; font-size: 12px; }
