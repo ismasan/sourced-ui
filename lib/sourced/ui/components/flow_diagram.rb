@@ -61,10 +61,14 @@ module Sourced
         # @param id [String] tells apart the drawings on one page
         # @param node_data [#call, nil] a FlowGraph::Node => more +data-+ attributes for its box
         # @param direction [:right, :down] the way flows run
-        def initialize(graph, href: nil, title: "#{graph.group_id} flows", id: 'flow', node_data: nil, direction: :right)
+        # @param branches [Boolean] whether hovering or focusing a node picks
+        #   out its branch, fading the rest
+        def initialize(graph, href: nil, title: "#{graph.group_id} flows", id: 'flow', node_data: nil, direction: :right,
+                       branches: true)
           raise ArgumentError, "direction is :right or :down, not #{direction.inspect}" unless %i[right down].include?(direction)
 
           @graph = graph
+          @branches = branches
           @across = direction == :right
           @href = href
           @node_data = node_data
@@ -86,7 +90,7 @@ module Sourced
           h = (lh + MARGIN * 2).ceil
           svg(class: "flow-diagram flow-diagram--#{@across ? 'right' : 'down'}", viewBox: "#{-MARGIN} #{-MARGIN} #{w} #{h}", width: w, height: h,
               role: 'group', aria: { label: @title }) do |s|
-            s.style { highlight_rules }
+            s.style { highlight_rules } if @branches
             s.defs do
               %w[forward back].each do |kind|
                 s.marker(id: "#{@id}-arrow-#{kind}", viewBox: '0 0 10 10', refX: 9, refY: 5,
@@ -244,7 +248,7 @@ module Sourced
           focus = @graph.focus.include?(node.id)
           classes << 'is-focus' if focus
           extra = @node_data&.call(node) || {}
-          classes << 'is-clickable' if extra.any?
+          classes << 'is-clickable' if extra.keys.any? { it.to_s.start_with?('on:click') }
           # Messages open their schema rather than their reactor's page.
           href = !node.own && extra.empty? && @href&.call(node.group_id)
           picks = { data: { node: @token.fetch(node.id), line: line(node.id), **extra } }
